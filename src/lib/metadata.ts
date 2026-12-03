@@ -76,5 +76,5 @@ export async function removePdfMetadata(file: File): Promise<Blob> {
   pdf.setKeywords([])
   pdf.setCreator('')
   pdf.setProducer('')
-  return new Blob([await pdf.save({ updateMetadata: false })], { type: 'application/pdf' })
+  return new Blob([await pdf.save()], { type: 'application/pdf' })
 }
