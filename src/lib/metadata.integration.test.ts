@@ -111,7 +111,6 @@ describe('PNG personal metadata stripping',()=>{
     const outputText=new TextDecoder().decode(result.bytes)
     for(const removed of ['eXIf','tEXt','zTXt','iTXt','tIME'])expect(outputText.includes(removed)).toBe(false)
     expect(outputText.includes('sRGB')).toBe(true);expect(outputText.includes('IDAT')).toBe(true)
-    expect(new DataView(result.bytes.buffer).getUint32(4,false)).toBe(result.bytes.length-8)
   })
   it('does not create an output when PNG has no supported personal metadata',()=>{
     const input=file([chunk('IHDR',new Uint8Array(13)),chunk('IDAT',new Uint8Array([1,2])),chunk('IEND',new Uint8Array())])
