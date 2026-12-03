@@ -77,6 +77,7 @@ function App(){
     if(!chosen.length){setNotice('Choose at least one file first.');return}
     setActiveTab('clean');setBusy(true)
     let cleaned=0,skipped=0
+    const failureDetails:string[]=[]
     for(const item of chosen){
       try{
         const result=await cleanFile(item.file)
@@ -88,11 +89,12 @@ function App(){
       }catch(error){
         skipped++
         const message=error instanceof Error?error.message:'Could not clean this file.'
+        failureDetails.push(item.file.name+': '+message)
         setFiles(old=>old.map(f=>f.id===item.id?{...f,status:'error',error:message,output:undefined}:f))
       }
     }
     setBusy(false)
-    setNotice('Cleaning finished: '+cleaned+' file(s) cleaned, '+skipped+' skipped. Originals were not changed. Export copies to save the results.')
+    setNotice('Cleaning finished: '+cleaned+' file(s) cleaned, '+skipped+' skipped. Originals were not changed.'+(failureDetails.length?' Details: '+failureDetails.join(' | '):'')+' Only successfully cleaned copies can be exported.')
   }
   return <div className="app-shell">
     <header className="topbar">
@@ -117,7 +119,7 @@ function App(){
           </div>:<div className="library">
             <div className="library-toolbar"><div><h3>Your files <span className="count">{files.length}</span></h3><p>Only available in this browser session</p></div><div className="library-actions"><button className="secondary-button small" onClick={e=>{e.stopPropagation();open()}}><Upload size={14}/> Add files</button><button className="secondary-button small" onClick={e=>{e.stopPropagation();addFolder()}}><FolderOpen size={14}/> Add folder</button></div></div>
             <div className="filters"><div className="searchbox"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Find a file"/></div><select value={activeCategory} onChange={e=>setActiveCategory(e.target.value as FileCategory|'all')} aria-label="Filter by file type"><option value="all">All formats</option>{categories.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select></div>
-            <div className="file-list">{visible.map(f=>{const Icon=categories.find(c=>c.key===f.category)?.icon||FileIcon;return <div className={selected.includes(f.id)?'file-row file-row-selected':'file-row'} key={f.id}><label className="file-check"><input type="checkbox" checked={selected.includes(f.id)} onChange={()=>toggle(f.id)}/><span/></label><div className="file-icon"><Icon size={18}/></div><div className="file-info"><b>{f.file.name}</b><span>{fileLabel(f.category)} · {formatBytes(f.file.size)}{f.path!==f.file.name?' · '+f.path:''}</span></div><span className={'status status-'+f.status}>{f.status==='ready'?'Ready':f.status==='reading'?'Inspecting':f.status==='done'?(f.output?'Cleaned':'Inspected'):'Error'}</span><button className="row-remove" aria-label={'Remove '+f.file.name} onClick={()=>{setFiles(old=>old.filter(x=>x.id!==f.id));setSelected(s=>s.filter(x=>x!==f.id))}}><X size={16}/></button></div>})}</div>
+            <div className="file-list">{visible.map(f=>{const Icon=categories.find(c=>c.key===f.category)?.icon||FileIcon;return <div className={selected.includes(f.id)?'file-row file-row-selected':'file-row'} key={f.id}><label className="file-check"><input type="checkbox" checked={selected.includes(f.id)} onChange={()=>toggle(f.id)}/><span/></label><div className="file-icon"><Icon size={18}/></div><div className="file-info"><b>{f.file.name}</b><span>{fileLabel(f.category)} · {formatBytes(f.file.size)}{f.path!==f.file.name?' · '+f.path:''}</span>{f.error&&<span className="file-error">{f.error}</span>}</div><span className={'status status-'+(f.error?.includes('Content Credentials')?'protected':f.status)}>{f.status==='ready'?'Ready':f.status==='reading'?'Inspecting':f.status==='done'?(f.output?'Cleaned':'Inspected'):f.error?.includes('Content Credentials')?'Protected':'Error'}</span><button className="row-remove" aria-label={'Remove '+f.file.name} onClick={()=>{setFiles(old=>old.filter(x=>x.id!==f.id));setSelected(s=>s.filter(x=>x!==f.id))}}><X size={16}/></button></div>})}</div>
             <div className="library-footer"><span>{selected.length} selected</span><div><button className="quiet-button" onClick={e=>{e.stopPropagation();setSelected(files.map(f=>f.id))}}>Select all</button><button className="quiet-button" onClick={e=>{e.stopPropagation();removeSelected()}}>Remove</button></div></div>
             <div className="work-actions"><button className="secondary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();inspectSelected()}}><Search size={15}/> Inspect metadata</button><button className="secondary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();startClean()}}><Sparkles size={15}/> Clean compatible</button><button className="primary-button" disabled={!selected.length||busy||(activeTab==='clean'&&!chosen.some(f=>f.output))} onClick={e=>{e.stopPropagation();exportSelected()}}><ArrowDownToLine size={15}/> {activeTab==='clean'?'Export cleaned copies':'Export originals'}</button></div>
           </div>}
