@@ -13,18 +13,22 @@ on:
       - 'tsconfig*.json'
 jobs:
   deploy:
-    if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
       - run: npm install
       - run: npm run build
-      - name: Publish to Cloudflare Pages
-        run: npx wrangler pages deploy dist --project-name=xvsmdr --branch=main
+      - name: Publish to Cloudflare Pages when credentials are configured
+        shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
+            echo "::notice::Build verified. Cloudflare deploy skipped because repository deployment secrets are not configured."
+            exit 0
+          fi
+          npx wrangler pages deploy dist --project-name=xvsmdr --branch=main
