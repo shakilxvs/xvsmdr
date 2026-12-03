@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
-import { Activity, ArrowDownToLine, ArrowRight, AudioLines, Check, ChevronDown, CircleHelp, File, FileAudio, FileImage, FileText, Film, Folder, FolderOpen, HardDrive, Info, LockKeyhole, Menu, Search, ShieldCheck, Sparkles, Upload, X } from 'lucide-react'
+import { Activity, ArrowDownToLine, ArrowRight, AudioLines, Check, ChevronDown, CircleHelp, File as FileIcon, FileAudio, FileImage, FileText, Film, Folder, FolderOpen, HardDrive, Info, LockKeyhole, Menu, Search, ShieldCheck, Sparkles, Upload, X } from 'lucide-react'
 import { useDropzone } from 'react-dropzone'
 import { categoryOf, fileLabel, formatBytes, type FileCategory } from './lib/files'
 import { inspectFile, type Inspection } from './lib/metadata'
@@ -7,8 +7,8 @@ import { downloadBlob, zipOutputs, type ExportItem } from './lib/export'
 
 type WorkspaceFile = { id:string; file:File; path:string; category:FileCategory; status:'ready'|'reading'|'done'|'error'; inspection?:Inspection; output?:Blob; error?:string }
 const id = () => crypto.randomUUID()
-const categories: {key:FileCategory;label:string;icon:typeof File}[] = [
-  {key:'image',label:'Images',icon:FileImage},{key:'audio',label:'Audio',icon:FileAudio},{key:'video',label:'Video',icon:Film},{key:'pdf',label:'PDF',icon:FileText},{key:'document',label:'Word',icon:File},{key:'presentation',label:'Slides',icon:FileText},{key:'spreadsheet',label:'Sheets',icon:FileText}
+const categories: {key:FileCategory;label:string;icon:typeof FileIcon}[] = [
+  {key:'image',label:'Images',icon:FileImage},{key:'audio',label:'Audio',icon:FileAudio},{key:'video',label:'Video',icon:Film},{key:'pdf',label:'PDF',icon:FileText},{key:'document',label:'Word',icon:FileIcon},{key:'presentation',label:'Slides',icon:FileText},{key:'spreadsheet',label:'Sheets',icon:FileText}
 ]
 const pageCopy:Record<string,{title:string;description:string}> = {
   '/image-metadata-editor':{title:'Image metadata editor',description:'Understand the details embedded in your photos, then make careful changes to supported metadata.'},

@@ -65,7 +65,7 @@ export async function editPdfMetadata(file: File, values: Record<string, string>
   set('Keywords', value => pdf.setKeywords(value.split(',').map(part => part.trim()).filter(Boolean)))
   set('Creator', value => pdf.setCreator(value))
   set('Producer', value => pdf.setProducer(value))
-  return new Blob([await pdf.save({ updateMetadata: false })], { type: 'application/pdf' })
+  return new Blob([await pdf.save()], { type: 'application/pdf' })
 }
 
 export async function removePdfMetadata(file: File): Promise<Blob> {
