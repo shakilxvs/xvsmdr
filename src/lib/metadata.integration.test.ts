@@ -41,6 +41,24 @@ describe('provenance detection is container-aware',()=>{
     const source=asFile([bytes],'provenance.png','image/png')
     await expect(cleanFile(source)).rejects.toThrow('Content Credentials detected in PNG (caBX chunk)')
   })
+  it('detects a C2PA JUMBF manifest in JPEG APP11 but ignores unrelated APP11 data',()=>{
+    const segment=(payload:Uint8Array)=>{
+      const out=new Uint8Array(4+payload.length);out.set([0xff,0xeb],0)
+      new DataView(out.buffer).setUint16(2,payload.length+2,false);out.set(payload,4);return out
+    }
+    const ordinary=new Uint8Array([0xff,0xd8,...segment(new TextEncoder().encode('jpeg360 auxiliary box')),...new Uint8Array([0xff,0xda,0,2,0xff,0xd9])])
+    const c2pa=new Uint8Array([0xff,0xd8,...segment(new TextEncoder().encode('JUMBF superbox label c2pa')),...new Uint8Array([0xff,0xda,0,2,0xff,0xd9])])
+    expect(containsContentCredentials(ordinary)).toBe(false)
+    expect(findContentCredentials(c2pa)).toEqual({format:'JPEG',marker:'APP11 JUMBF manifest'})
+  })
+  it('detects the C2PA UUID box in an ISO-BMFF file header',()=>{
+    const uuid=new Uint8Array([0xd8,0xfe,0xc3,0xd6,0x1b,0x0e,0x48,0x3c,0x92,0x97,0x58,0x28,0x87,0x7e,0xc4,0x81])
+    const makeTag=(value:string)=>new TextEncoder().encode(value)
+    const ftyp=new Uint8Array([0,0,0,16,...makeTag('ftyp'),...makeTag('avif'),0,0,0,0])
+    const box=new Uint8Array([0,0,0,24,...makeTag('uuid'),...uuid])
+    const bytes=new Uint8Array(ftyp.length+box.length);bytes.set(ftyp);bytes.set(box,ftyp.length)
+    expect(findContentCredentials(bytes)).toEqual({format:'ISO BMFF',marker:'C2PA UUID box'})
+  })
   it('detects a C2PA chunk in a RIFF container without scanning chunk payload text',()=>{
     const riffChunk=(name:string,payload:Uint8Array)=>{
       const out=new Uint8Array(8+payload.length+(payload.length&1))

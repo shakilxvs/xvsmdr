@@ -63,6 +63,7 @@ export function findContentCredentials(bytes: Uint8Array): ContentCredentialsInf
   }
   if(bytes.length>=4 && bytes[0]===0xff && bytes[1]===0xd8){
     let offset=2
+    const app11Parts:Uint8Array[]=[]
     while(offset+4<=bytes.length){
       if(bytes[offset]!==0xff) break
       while(offset<bytes.length && bytes[offset]===0xff) offset++
@@ -74,10 +75,39 @@ export function findContentCredentials(bytes: Uint8Array): ContentCredentialsInf
       const length=(bytes[offset]<<8)|bytes[offset+1]
       if(length<2 || offset+length>bytes.length) break
       const payloadStart=offset+2,payloadLength=length-2
-      // C2PA embeds its JUMBF manifest in contiguous JPEG APP11 segments.
-      // Preserve APP11 conservatively: this segment can carry authenticity provenance.
-      if(marker===0xeb) return {format:'JPEG',marker:'APP11 provenance-capable segment'}
+      if(marker===0xeb) app11Parts.push(bytes.slice(payloadStart,payloadStart+payloadLength))
       offset+=length
+    }
+    if(app11Parts.length){
+      const length=app11Parts.reduce((sum,part)=>sum+part.length,0)
+      const joined=new Uint8Array(length)
+      let cursor=0
+      for(const part of app11Parts){joined.set(part,cursor);cursor+=part.length}
+      const app11Text=new TextDecoder('latin1').decode(joined)
+      // C2PA's JPEG manifest is a JUMBF superbox labelled c2pa.
+      if(app11Text.includes('jumb') && app11Text.includes('c2pa')) return {format:'JPEG',marker:'APP11 JUMBF manifest'}
+    }
+  }
+  // ISO-BMFF based files (MP4/MOV/HEIF/HEIC/AVIF) use a dedicated C2PA UUID box.
+  if(bytes.length>=16 && ascii(4,4)==='ftyp'){
+    const c2paUuid=[0xd8,0xfe,0xc3,0xd6,0x1b,0x0e,0x48,0x3c,0x92,0x97,0x58,0x28,0x87,0x7e,0xc4,0x81]
+    let offset=0
+    while(offset+8<=bytes.length){
+      let size=new DataView(bytes.buffer,bytes.byteOffset+offset,4).getUint32(0,false)
+      const type=ascii(offset+4,4)
+      let header=8
+      if(size===1){
+        if(offset+16>bytes.length) break
+        const high=new DataView(bytes.buffer,bytes.byteOffset+offset+8,4).getUint32(0,false)
+        const low=new DataView(bytes.buffer,bytes.byteOffset+offset+12,4).getUint32(0,false)
+        if(high!==0 || low<16) break
+        size=low;header=16
+      }else if(size===0) size=bytes.length-offset
+      if(size<header || offset+size>bytes.length) break
+      if(type==='uuid' && size>=header+16 && c2paUuid.every((value,index)=>bytes[offset+header+index]===value)){
+        return {format:'ISO BMFF',marker:'C2PA UUID box'}
+      }
+      offset+=size
     }
   }
   return null
