@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+Disallow: /workspace
+Sitemap: https://mdr.shakilxvs.com/sitemap.xml
