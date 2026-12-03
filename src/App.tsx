@@ -79,6 +79,7 @@ function App(){
         const result=await cleanFile(item.file)
         const outputFile=new File([result.blob],item.file.name,{type:item.file.type||result.blob.type,lastModified:Date.now()})
         const check=await inspectFile(outputFile)
+        check.notices.push(...result.notices)
         setFiles(old=>old.map(f=>f.id===item.id?{...f,output:result.blob,status:'done',inspection:check,error:undefined}:f))
         cleaned++
       }catch(error){
