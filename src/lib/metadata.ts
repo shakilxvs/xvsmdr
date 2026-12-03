@@ -20,7 +20,7 @@ function xmlValue(xml:string,tag:string):string {
   return (match?.[1]||'').replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'").trim()
 }
 async function inspectOffice(file:File):Promise<MetadataEntry[]> {
-  const zip=await JSZip.loadAsync(file),entries:MetadataEntry[]=[]
+  const zip=await JSZip.loadAsync(await file.arrayBuffer()),entries:MetadataEntry[]=[]
   const core=zip.file('docProps/core.xml')
   if(core){
     const xml=await core.async('text')
@@ -177,7 +177,7 @@ export async function cleanPdfMetadata(file:File):Promise<CleanResult> {
 export async function cleanOfficeMetadata(file:File):Promise<CleanResult> {
   const ext=extensionOf(file.name)
   if(!['docx','pptx','xlsx'].includes(ext)) throw new Error('Only DOCX, PPTX and XLSX package files can be cleaned.')
-  const zip=await JSZip.loadAsync(file)
+  const zip=await JSZip.loadAsync(await file.arrayBuffer())
   for(const path of ['docProps/core.xml','docProps/app.xml','docProps/custom.xml']) zip.remove(path)
   const blob=await zip.generateAsync({type:'blob',mimeType:file.type||'application/octet-stream',compression:'DEFLATE',compressionOptions:{level:6}})
   return {blob,notices:['Removed the standard Office core, application and custom document-property parts. Comments, revisions, embedded objects and metadata stored elsewhere may remain.']}
