@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
 import { PDFDocument } from 'pdf-lib'
+import { File as NodeFile } from 'node:buffer'
 import { cleanFile, inspectFile } from './metadata'
 
-const asFile=(bytes:BlobPart[],name:string,type='application/octet-stream')=>new File(bytes,name,{type})
+const asFile=(bytes:BlobPart[],name:string,type='application/octet-stream')=>new NodeFile(bytes,name,{type}) as unknown as File
 
 describe('metadata operations use real file bytes',()=>{
   it('removes standard DOCX package property parts and verifies the cleaned archive',async()=>{
