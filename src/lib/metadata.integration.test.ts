@@ -5,6 +5,7 @@ import { File as NodeFile } from 'node:buffer'
 import { cleanFile, inspectFile } from './metadata'
 
 const asFile=(bytes:BlobPart[],name:string,type='application/octet-stream')=>new NodeFile(bytes,name,{type}) as unknown as File
+const blobBytes=(blob:Blob)=>new Promise<Uint8Array>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(new Uint8Array(reader.result as ArrayBuffer));reader.onerror=()=>reject(reader.error);reader.readAsArrayBuffer(blob)})
 
 describe('metadata operations use real file bytes',()=>{
   it('removes standard DOCX package property parts and verifies the cleaned archive',async()=>{
@@ -17,7 +18,7 @@ describe('metadata operations use real file bytes',()=>{
     const before=await inspectFile(source)
     expect(before.entries.some(x=>x.key==='Title'&&x.value==='Private title')).toBe(true)
     const result=await cleanFile(source)
-    const cleaned=await JSZip.loadAsync(result.blob)
+    const cleaned=await JSZip.loadAsync(await blobBytes(result.blob))
     expect(cleaned.file('docProps/core.xml')).toBeNull()
     expect(cleaned.file('docProps/app.xml')).toBeNull()
     expect(cleaned.file('word/document.xml')).not.toBeNull()
@@ -26,7 +27,7 @@ describe('metadata operations use real file bytes',()=>{
 
   it('removes ID3v2 and ID3v1 blocks from MP3 while preserving audio payload',async()=>{
     const payload=new Uint8Array([0xff,0xfb,0x90,0x64,1,2,3,4])
-    const titleFrame=new Uint8Array([0x54,0x49,0x54,0x32,0,0,0,7,0,0,3,80,114,105,118,97,116,101])
+    const titleFrame=new Uint8Array([0x54,0x49,0x54,0x32,0,0,0,8,0,0,3,80,114,105,118,97,116,101])
     const header=new Uint8Array([0x49,0x44,0x33,3,0,0,0,0,0,titleFrame.length])
     const id3=new Uint8Array([...header,...titleFrame])
     const id3v1=new Uint8Array(128);id3v1.set([0x54,0x41,0x47],0)
@@ -34,7 +35,7 @@ describe('metadata operations use real file bytes',()=>{
     const before=await inspectFile(source)
     expect(before.entries.some(x=>x.key==='Title'&&x.value==='Private')).toBe(true)
     const result=await cleanFile(source)
-    expect(new Uint8Array(await result.blob.arrayBuffer())).toEqual(payload)
+    expect(await blobBytes(result.blob)).toEqual(payload)
   })
 
   it('removes WAV INFO chunks without damaging the audio data chunk',async()=>{
@@ -51,7 +52,7 @@ describe('metadata operations use real file bytes',()=>{
     const riff=new Uint8Array(8+body.length);riff.set(enc('RIFF'));new DataView(riff.buffer).setUint32(4,body.length,true);riff.set(body,8)
     const source=asFile([riff],'audio.wav','audio/wav')
     const result=await cleanFile(source)
-    const out=new Uint8Array(await result.blob.arrayBuffer())
+    const out=await blobBytes(result.blob)
     expect(new TextDecoder().decode(out).includes('LIST')).toBe(false)
     expect(new TextDecoder().decode(out).includes('data')).toBe(true)
     expect(new DataView(out.buffer).getUint32(4,true)).toBe(out.length-8)
@@ -64,9 +65,9 @@ describe('metadata operations use real file bytes',()=>{
     const before=await inspectFile(source)
     expect(before.entries.some(x=>x.key==='Title'&&x.value==='Private title')).toBe(true)
     const result=await cleanFile(source)
-    const after=await inspectFile(asFile([result.blob],'clean.pdf','application/pdf'))
+    const after=await inspectFile(asFile([await blobBytes(result.blob)],'clean.pdf','application/pdf'))
     expect(after.entries.some(x=>x.key==='Title'||x.key==='Author')).toBe(false)
-    const reopened=await PDFDocument.load(await result.blob.arrayBuffer())
+    const reopened=await PDFDocument.load(await blobBytes(result.blob))
     expect(reopened.getPageCount()).toBe(1)
   })
 })

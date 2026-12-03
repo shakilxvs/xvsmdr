@@ -15,6 +15,10 @@ const addEntry = (entries: MetadataEntry[], key: string, value: unknown, group: 
   if (value !== undefined && value !== null && value !== '') entries.push({ key, value: printable(value), group })
 }
 
+function xmlValue(xml:string,tag:string):string {
+  const match=xml.match(new RegExp('<(?:[A-Za-z0-9_.-]+:)?'+tag+'(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[A-Za-z0-9_.-]+:)?'+tag+'\\s*>','i'))
+  return (match?.[1]||'').replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'").trim()
+}
 async function inspectOffice(file: File): Promise<MetadataEntry[]> {
   const zip = await JSZip.loadAsync(file)
   const entries: MetadataEntry[] = []
@@ -39,6 +43,24 @@ async function inspectOffice(file: File): Promise<MetadataEntry[]> {
       const node = xml.getElementsByTagNameNS('*', tag)[0]
       if (node?.textContent?.trim()) addEntry(entries, tag, node.textContent.trim(), 'Application properties')
     }
+  }
+  return entries
+}')
+  const match=xml.match(new RegExp('<(?:[\\w.-]+:)?'+escaped+'(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[\\w.-]+:)?'+escaped+'\\s*>','i'))
+  return (match?.[1]||'').replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'").trim()
+}
+async function inspectOffice(file: File): Promise<MetadataEntry[]> {
+  const zip=await JSZip.loadAsync(file),entries:MetadataEntry[]=[]
+  const core=zip.file('docProps/core.xml')
+  if(core){
+    const xml=await core.async('text')
+    const fields:[string,string][]=[['Title','title'],['Subject','subject'],['Creator','creator'],['Keywords','keywords'],['Description','description'],['Last modified by','lastModifiedBy'],['Revision','revision'],['Created','created'],['Modified','modified'],['Category','category'],['Content status','contentStatus']]
+    for(const [label,tag] of fields){const value=xmlValue(xml,tag);if(value)addEntry(entries,label,value,'Office properties')}
+  }
+  const app=zip.file('docProps/app.xml')
+  if(app){
+    const xml=await app.async('text')
+    for(const tag of ['Application','AppVersion','Company','Manager','Template','TotalTime','Pages','Words','Characters','Slides','Notes','HiddenSlides']){const value=xmlValue(xml,tag);if(value)addEntry(entries,tag,value,'Application properties')}
   }
   return entries
 }
