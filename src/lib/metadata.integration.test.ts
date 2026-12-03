@@ -7,10 +7,40 @@ import { cleanFile, inspectFile, containsContentCredentials, stripWebPMetadata }
 const asFile=(bytes:Uint8Array[],name:string,type='application/octet-stream')=>{const data=Buffer.concat(bytes.map(part=>Buffer.from(part)));return {name,type,size:data.length,arrayBuffer:async()=>{const copy=new Uint8Array(data.length);copy.set(data);return copy.buffer}} as unknown as File}
 const blobBytes=(blob:Blob)=>new Promise<Uint8Array>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(new Uint8Array(reader.result as ArrayBuffer));reader.onerror=()=>reject(reader.error);reader.readAsArrayBuffer(blob)})
 
-describe('provenance handling',()=>{
-  it('recognizes embedded C2PA markers and preserves the original instead of stripping provenance',()=>{
-    expect(containsContentCredentials(new TextEncoder().encode('example c2pa manifest payload'))).toBe(true)
-    expect(containsContentCredentials(new TextEncoder().encode('ordinary EXIF camera fields'))).toBe(false)
+describe('provenance detection is container-aware',()=>{
+  const tag=(value:string)=>new TextEncoder().encode(value)
+  const pngChunk=(name:string,payload:Uint8Array)=>{
+    const out=new Uint8Array(12+payload.length)
+    new DataView(out.buffer).setUint32(0,payload.length,false)
+    out.set(tag(name),4);out.set(payload,8)
+    return out
+  }
+  it('does not treat incidental text in PNG image data as Content Credentials',()=>{
+    const signature=new Uint8Array([137,80,78,71,13,10,26,10])
+    const incidental=pngChunk('IDAT',tag('pixels contain the words c2pa and jumbf'))
+    const end=pngChunk('IEND',new Uint8Array())
+    const bytes=new Uint8Array(signature.length+incidental.length+end.length)
+    bytes.set(signature);bytes.set(incidental,signature.length);bytes.set(end,signature.length+incidental.length)
+    expect(containsContentCredentials(bytes)).toBe(false)
+  })
+  it('detects the format-defined caBX C2PA chunk in PNG',()=>{
+    const signature=new Uint8Array([137,80,78,71,13,10,26,10])
+    const c2pa=pngChunk('caBX',tag('manifest'))
+    const end=pngChunk('IEND',new Uint8Array())
+    const bytes=new Uint8Array(signature.length+c2pa.length+end.length)
+    bytes.set(signature);bytes.set(c2pa,signature.length);bytes.set(end,signature.length+c2pa.length)
+    expect(containsContentCredentials(bytes)).toBe(true)
+  })
+  it('detects a C2PA chunk in a RIFF container without scanning chunk payload text',()=>{
+    const riffChunk=(name:string,payload:Uint8Array)=>{
+      const out=new Uint8Array(8+payload.length+(payload.length&1))
+      out.set(tag(name));new DataView(out.buffer).setUint32(4,payload.length,true);out.set(payload,8);return out
+    }
+    const head=tag('RIFF'),kind=tag('WEBP'),ordinary=riffChunk('VP8 ',tag('contains jumbf text')),c2pa=riffChunk('C2PA',tag('manifest'))
+    const bytes=new Uint8Array(12+ordinary.length+c2pa.length)
+    bytes.set(head);new DataView(bytes.buffer).setUint32(4,bytes.length-8,true);bytes.set(kind,8);bytes.set(ordinary,12);bytes.set(c2pa,12+ordinary.length)
+    expect(containsContentCredentials(bytes)).toBe(true)
+    expect(containsContentCredentials(bytes.slice(0,12+ordinary.length))).toBe(false)
   })
 })
 

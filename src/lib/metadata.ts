@@ -8,12 +8,64 @@ export type Inspection = { category: FileCategory; entries: MetadataEntry[]; not
 export type CleanResult = { blob: Blob; notices: string[] }
 
 /**
- * Content Credentials (C2PA) are provenance records, not ordinary personal
- * metadata. Never silently discard them during a privacy-cleaning operation.
+ * Detect C2PA only from its format-defined container markers.
+ * Never scan arbitrary compressed image/audio bytes for words such as
+ * "c2pa" or "jumbf": random encoded bytes can contain those strings.
+ *
+ * Structural markers covered here:
+ * - PNG: the C2PA caBX ancillary chunk.
+ * - RIFF containers (including WebP/WAV/AVI): the C2PA chunk.
+ * - JPEG: APP11 segments carrying the C2PA box identifier.
+ *
+ * Other containers need their own parser and are not inferred from text.
  */
 export function containsContentCredentials(bytes: Uint8Array): boolean {
-  const sample = new TextDecoder('latin1').decode(bytes)
-  return /c2pa|jumbf|content credentials/i.test(sample)
+  const ascii=(offset:number,length:number)=>String.fromCharCode(...bytes.slice(offset,offset+length))
+  const pngSignature=[137,80,78,71,13,10,26,10]
+  if(bytes.length>=8 && pngSignature.every((value,index)=>bytes[index]===value)){
+    let offset=8
+    while(offset+12<=bytes.length){
+      const size=new DataView(bytes.buffer,bytes.byteOffset+offset,4).getUint32(0,false)
+      const type=ascii(offset+4,4)
+      if(type==='caBX') return true
+      const end=offset+12+size
+      if(end>bytes.length) return false
+      offset=end
+      if(type==='IEND') break
+    }
+    return false
+  }
+  if(bytes.length>=12 && ascii(0,4)==='RIFF'){
+    let offset=12
+    while(offset+8<=bytes.length){
+      const type=ascii(offset,4)
+      const size=new DataView(bytes.buffer,bytes.byteOffset+offset+4,4).getUint32(0,true)
+      const end=offset+8+size+(size&1)
+      if(end>bytes.length) return false
+      if(type==='C2PA') return true
+      offset=end
+    }
+    return false
+  }
+  if(bytes.length>=4 && bytes[0]===0xff && bytes[1]===0xd8){
+    let offset=2
+    while(offset+4<=bytes.length){
+      if(bytes[offset]!==0xff) break
+      while(offset<bytes.length && bytes[offset]===0xff) offset++
+      if(offset>=bytes.length) break
+      const marker=bytes[offset++]
+      if(marker===0xd9 || marker===0xda) break
+      if(marker===0x01 || (marker>=0xd0 && marker<=0xd7)) continue
+      if(offset+2>bytes.length) break
+      const length=(bytes[offset]<<8)|bytes[offset+1]
+      if(length<2 || offset+length>bytes.length) break
+      const payloadStart=offset+2
+      const payloadLength=length-2
+      if(marker===0xeb && payloadLength>=4 && ascii(payloadStart,4)==='C2PA') return true
+      offset+=length
+    }
+  }
+  return false
 }
 
 export type WebPMetadataStripResult = { bytes: Uint8Array; removedChunks: string[] }
