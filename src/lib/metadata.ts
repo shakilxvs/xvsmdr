@@ -83,7 +83,7 @@ export function findContentCredentials(bytes: Uint8Array): ContentCredentialsInf
       const joined=new Uint8Array(length)
       let cursor=0
       for(const part of app11Parts){joined.set(part,cursor);cursor+=part.length}
-      const app11Text=new TextDecoder('latin1').decode(joined)
+      const app11Text=new TextDecoder('latin1').decode(joined).toLowerCase()
       // C2PA's JPEG manifest is a JUMBF superbox labelled c2pa.
       if(app11Text.includes('jumb') && app11Text.includes('c2pa')) return {format:'JPEG',marker:'APP11 JUMBF manifest'}
     }
