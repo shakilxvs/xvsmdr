@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
 import { PDFDocument } from 'pdf-lib'
 import { Buffer } from 'node:buffer'
-import { cleanFile, inspectFile, containsContentCredentials } from './metadata'
+import { cleanFile, inspectFile, containsContentCredentials, stripWebPMetadata } from './metadata'
 
 const asFile=(bytes:Uint8Array[],name:string,type='application/octet-stream')=>{const data=Buffer.concat(bytes.map(part=>Buffer.from(part)));return {name,type,size:data.length,arrayBuffer:async()=>{const copy=new Uint8Array(data.length);copy.set(data);return copy.buffer}} as unknown as File}
 const blobBytes=(blob:Blob)=>new Promise<Uint8Array>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(new Uint8Array(reader.result as ArrayBuffer));reader.onerror=()=>reject(reader.error);reader.readAsArrayBuffer(blob)})
@@ -11,6 +11,37 @@ describe('provenance handling',()=>{
   it('recognizes embedded C2PA markers and preserves the original instead of stripping provenance',()=>{
     expect(containsContentCredentials(new TextEncoder().encode('example c2pa manifest payload'))).toBe(true)
     expect(containsContentCredentials(new TextEncoder().encode('ordinary EXIF camera fields'))).toBe(false)
+  })
+})
+
+describe('WebP metadata stripping',()=>{
+  const tag=(value:string)=>new TextEncoder().encode(value)
+  const chunk=(name:string,payload:Uint8Array)=>{
+    const out=new Uint8Array(8+payload.length+(payload.length&1))
+    out.set(tag(name),0);new DataView(out.buffer).setUint32(4,payload.length,true);out.set(payload,8)
+    return out
+  }
+  const join=(parts:Uint8Array[])=>{const size=parts.reduce((n,p)=>n+p.length,0),out=new Uint8Array(size);let offset=0;for(const p of parts){out.set(p,offset);offset+=p.length}return out}
+  it('removes ICC, EXIF and XMP chunks, fixes feature flags and preserves image data',()=>{
+    const features=new Uint8Array(10);features[0]=0x2c;features[1]=7
+    const vp8Data=new Uint8Array([11,22,33,44,55,66])
+    const parts=[tag('RIFF'),new Uint8Array(4),tag('WEBP'),chunk('VP8X',features),chunk('ICCP',new Uint8Array([1,2,3])),chunk('EXIF',new Uint8Array([4,5])),chunk('XMP ',new Uint8Array([6,7,8])),chunk('VP8 ',vp8Data)]
+    const input=join(parts);new DataView(input.buffer).setUint32(4,input.length-8,true)
+    const result=stripWebPMetadata(input)
+    expect(result.removedChunks).toEqual(['ICCP','EXIF','XMP '])
+    expect(new TextDecoder().decode(result.bytes).includes('ICCP')).toBe(false)
+    expect(new TextDecoder().decode(result.bytes).includes('EXIF')).toBe(false)
+    expect(new TextDecoder().decode(result.bytes).includes('XMP ')).toBe(false)
+    expect(result.bytes[20]&0x2c).toBe(0)
+    expect(Array.from(result.bytes.slice(-vp8Data.length))).toEqual(Array.from(vp8Data))
+    expect(new DataView(result.bytes.buffer).getUint32(4,true)).toBe(result.bytes.length-8)
+  })
+  it('does not create a cleaned copy when a WebP has no supported metadata chunks',()=>{
+    const features=new Uint8Array(10)
+    const vp8Data=new Uint8Array([9,8,7,6])
+    const parts=[tag('RIFF'),new Uint8Array(4),tag('WEBP'),chunk('VP8X',features),chunk('VP8 ',vp8Data)]
+    const input=join(parts);new DataView(input.buffer).setUint32(4,input.length-8,true)
+    expect(()=>stripWebPMetadata(input)).toThrow('No supported EXIF, XMP or ICC metadata chunks')
   })
 })
 

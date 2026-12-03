@@ -64,10 +64,13 @@ function App(){
   }
   const selectedReady=chosen.length>0&&chosen.every(f=>f.inspection)
   const exportSelected=async()=>{
-    const outputs:ExportItem[]=chosen.map(f=>({name:f.file.name,path:f.path,blob:f.output||f.file}))
-    if(!outputs.length)return
+    const cleaningExport=activeTab==='clean'
+    const eligible=cleaningExport?chosen.filter(f=>f.output):chosen
+    const outputs:ExportItem[]=eligible.map(f=>({name:f.file.name,path:f.path,blob:cleaningExport?f.output!:f.file}))
+    if(!outputs.length){setNotice(cleaningExport?'No verified cleaned copies are ready. Run Clean compatible first.':'Choose at least one file first.');return}
+    if(cleaningExport&&eligible.length<chosen.length)setNotice(eligible.length+' cleaned file(s) exported. '+(chosen.length-eligible.length)+' file(s) were skipped because cleaning did not produce an output.')
     if(outputs.length===1){downloadBlob(outputs[0].blob,outputs[0].name)}
-    else {setBusy(true);try{const zip=await zipOutputs(outputs);downloadBlob(zip,'xvsmdr-export.zip')}catch{setNotice('ZIP export failed. Try exporting a smaller selection.')}finally{setBusy(false)}}
+    else {setBusy(true);try{const zip=await zipOutputs(outputs);downloadBlob(zip,cleaningExport?'xvsmdr-cleaned-export.zip':'xvsmdr-export.zip')}catch{setNotice('ZIP export failed. Try exporting a smaller selection.')}finally{setBusy(false)}}
   }
   const toggle=(fileId:string)=>setSelected(s=>s.includes(fileId)?s.filter(x=>x!==fileId):[...s,fileId])
   const startClean=async()=>{
@@ -116,7 +119,7 @@ function App(){
             <div className="filters"><div className="searchbox"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Find a file"/></div><select value={activeCategory} onChange={e=>setActiveCategory(e.target.value as FileCategory|'all')} aria-label="Filter by file type"><option value="all">All formats</option>{categories.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select></div>
             <div className="file-list">{visible.map(f=>{const Icon=categories.find(c=>c.key===f.category)?.icon||FileIcon;return <div className={selected.includes(f.id)?'file-row file-row-selected':'file-row'} key={f.id}><label className="file-check"><input type="checkbox" checked={selected.includes(f.id)} onChange={()=>toggle(f.id)}/><span/></label><div className="file-icon"><Icon size={18}/></div><div className="file-info"><b>{f.file.name}</b><span>{fileLabel(f.category)} · {formatBytes(f.file.size)}{f.path!==f.file.name?' · '+f.path:''}</span></div><span className={'status status-'+f.status}>{f.status==='ready'?'Ready':f.status==='reading'?'Inspecting':f.status==='done'?(f.output?'Cleaned':'Inspected'):'Error'}</span><button className="row-remove" aria-label={'Remove '+f.file.name} onClick={()=>{setFiles(old=>old.filter(x=>x.id!==f.id));setSelected(s=>s.filter(x=>x!==f.id))}}><X size={16}/></button></div>})}</div>
             <div className="library-footer"><span>{selected.length} selected</span><div><button className="quiet-button" onClick={e=>{e.stopPropagation();setSelected(files.map(f=>f.id))}}>Select all</button><button className="quiet-button" onClick={e=>{e.stopPropagation();removeSelected()}}>Remove</button></div></div>
-            <div className="work-actions"><button className="secondary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();inspectSelected()}}><Search size={15}/> Inspect metadata</button><button className="secondary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();startClean()}}><Sparkles size={15}/> Clean compatible</button><button className="primary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();exportSelected()}}><ArrowDownToLine size={15}/> Export copies</button></div>
+            <div className="work-actions"><button className="secondary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();inspectSelected()}}><Search size={15}/> Inspect metadata</button><button className="secondary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();startClean()}}><Sparkles size={15}/> Clean compatible</button><button className="primary-button" disabled={!selected.length||busy||(activeTab==='clean'&&!chosen.some(f=>f.output))} onClick={e=>{e.stopPropagation();exportSelected()}}><ArrowDownToLine size={15}/> {activeTab==='clean'?'Export cleaned copies':'Export originals'}</button></div>
           </div>}
           {notice&&<div className="notice" role="status"><Info size={15}/>{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss"><X size={14}/></button></div>}
         </div>

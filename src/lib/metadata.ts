@@ -13,8 +13,44 @@ export type CleanResult = { blob: Blob; notices: string[] }
  */
 export function containsContentCredentials(bytes: Uint8Array): boolean {
   const sample = new TextDecoder('latin1').decode(bytes)
-  return /c2pa|c2pa-manifest|content credentials/i.test(sample)
+  return /c2pa|jumbf|content credentials/i.test(sample)
 }
+
+export type WebPMetadataStripResult = { bytes: Uint8Array; removedChunks: string[] }
+
+export function stripWebPMetadata(input: Uint8Array): WebPMetadataStripResult {
+  const readTag=(offset:number)=>String.fromCharCode(...input.slice(offset,offset+4))
+  if(input.length<12 || readTag(0)!=='RIFF' || readTag(8)!=='WEBP') throw new Error('Invalid WebP RIFF container.')
+  const chunks:{tag:string;bytes:Uint8Array}[]=[]
+  const removedChunks:string[]=[]
+  let offset=12
+  while(offset+8<=input.length){
+    const tag=readTag(offset)
+    const size=new DataView(input.buffer,input.byteOffset+offset+4,4).getUint32(0,true)
+    const start=offset+8,end=start+size+(size&1)
+    if(end>input.length) throw new Error('Malformed WebP chunk length.')
+    if(['ICCP','EXIF','XMP '].includes(tag)){removedChunks.push(tag)}
+    else {
+      const chunk=input.slice(offset,end)
+      if(tag==='VP8X'){
+        if(size!==10) throw new Error('Invalid VP8X feature header.')
+        chunk[8] &= ~0x2c
+      }
+      chunks.push({tag,bytes:chunk})
+    }
+    offset=end
+  }
+  if(offset!==input.length) throw new Error('Trailing or truncated data in WebP container.')
+  if(!removedChunks.length) throw new Error('No supported EXIF, XMP or ICC metadata chunks were found. No cleaned copy was created.')
+  const total=12+chunks.reduce((sum,chunk)=>sum+chunk.bytes.length,0)
+  const output=new Uint8Array(total)
+  output.set(input.slice(0,12),0)
+  let cursor=12
+  for(const chunk of chunks){output.set(chunk.bytes,cursor);cursor+=chunk.bytes.length}
+  new DataView(output.buffer).setUint32(4,total-8,true)
+  return {bytes:output,removedChunks}
+}
+
 
 const printable = (value: unknown): string => value instanceof Date
   ? value.toISOString()
@@ -162,9 +198,13 @@ export async function inspectFile(file: File): Promise<Inspection> {
 export async function cleanImageMetadata(file:File):Promise<CleanResult> {
   const ext=extensionOf(file.name)
   if(!['jpg','jpeg','png','webp'].includes(ext)) throw new Error('Image cleaning currently supports JPEG, PNG and WebP only.')
-  if(typeof createImageBitmap==='undefined') throw new Error('This browser does not support local image re-encoding.')
   const sourceBytes=new Uint8Array(await file.arrayBuffer())
-  if(containsContentCredentials(sourceBytes)) throw new Error('This file contains Content Credentials (C2PA). XVSMDR will not silently remove provenance records. The original was left unchanged.')
+  if(containsContentCredentials(sourceBytes)) throw new Error('This file contains Content Credentials or a JUMBF provenance record. XVSMDR will not silently remove provenance. The original was left unchanged.')
+  if(ext==='webp'){
+    const result=stripWebPMetadata(sourceBytes)
+    return {blob:new Blob([result.bytes.buffer.slice(result.bytes.byteOffset,result.bytes.byteOffset+result.bytes.byteLength) as ArrayBuffer],{type:'image/webp'}),notices:[`Removed WebP metadata chunks: ${result.removedChunks.join(', ')}. The ICC color profile was removed and color appearance may vary slightly. Image bitstream and animation chunks were preserved.`]}
+  }
+  if(typeof createImageBitmap==='undefined') throw new Error('This browser does not support local image re-encoding.')
   const bitmap=await createImageBitmap(file)
   try {
     const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height
