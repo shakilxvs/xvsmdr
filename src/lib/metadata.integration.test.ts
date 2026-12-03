@@ -14,6 +14,8 @@ describe('metadata operations use real file bytes',()=>{
     zip.file('word/document.xml','<document/>')
     zip.file('docProps/core.xml','<cp:coreProperties xmlns:cp="x" xmlns:dc="y"><dc:title>Private title</dc:title><dc:creator>Shakil</dc:creator></cp:coreProperties>')
     zip.file('docProps/app.xml','<Properties><Company>Private company</Company></Properties>')
+    zip.file('_rels/.rels','<Relationships><Relationship Id="r1" Type="core" Target="docProps/core.xml"/><Relationship Id="r2" Type="app" Target="docProps/app.xml"/></Relationships>')
+    zip.file('[Content_Types].xml','<Types><Override PartName="/docProps/core.xml" ContentType="core"/><Override PartName="/docProps/app.xml" ContentType="app"/></Types>')
     const source=asFile([await zip.generateAsync({type:'uint8array'})],'sample.docx')
     const before=await inspectFile(source)
     expect(before.entries.some(x=>x.key==='Title'&&x.value==='Private title')).toBe(true)
@@ -22,6 +24,8 @@ describe('metadata operations use real file bytes',()=>{
     expect(cleaned.file('docProps/core.xml')).toBeNull()
     expect(cleaned.file('docProps/app.xml')).toBeNull()
     expect(cleaned.file('word/document.xml')).not.toBeNull()
+    expect(await cleaned.file('_rels/.rels')!.async('text')).not.toContain('docProps/')
+    expect(await cleaned.file('[Content_Types].xml')!.async('text')).not.toContain('docProps/')
     expect(source.size).toBeGreaterThan(result.blob.size)
   })
 

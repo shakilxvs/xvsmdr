@@ -179,6 +179,18 @@ export async function cleanOfficeMetadata(file:File):Promise<CleanResult> {
   if(!['docx','pptx','xlsx'].includes(ext)) throw new Error('Only DOCX, PPTX and XLSX package files can be cleaned.')
   const zip=await JSZip.loadAsync(await file.arrayBuffer())
   for(const path of ['docProps/core.xml','docProps/app.xml','docProps/custom.xml']) zip.remove(path)
+  const rels=zip.file('_rels/.rels')
+  if(rels){
+    let xml=await rels.async('text')
+    xml=xml.replace(/<Relationship\b(?=[^>]*\bTarget=["']docProps\/(?:core|app|custom)\.xml["'])[^>]*\/?\s*>/gi,'')
+    zip.file('_rels/.rels',xml)
+  }
+  const types=zip.file('[Content_Types].xml')
+  if(types){
+    let xml=await types.async('text')
+    xml=xml.replace(/<Override\b(?=[^>]*\bPartName=["']\/docProps\/(?:core|app|custom)\.xml["'])[^>]*\/?\s*>/gi,'')
+    zip.file('[Content_Types].xml',xml)
+  }
   const blob=await zip.generateAsync({type:'blob',mimeType:file.type||'application/octet-stream',compression:'DEFLATE',compressionOptions:{level:6}})
   return {blob,notices:['Removed the standard Office core, application and custom document-property parts. Comments, revisions, embedded objects and metadata stored elsewhere may remain.']}
 }
