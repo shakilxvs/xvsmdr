@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
 import { PDFDocument } from 'pdf-lib'
 import { Buffer } from 'node:buffer'
-import { cleanFile, inspectFile, containsContentCredentials, stripWebPMetadata } from './metadata'
+import { cleanFile, inspectFile, containsContentCredentials, findContentCredentials, stripWebPMetadata } from './metadata'
 
 const asFile=(bytes:Uint8Array[],name:string,type='application/octet-stream')=>{const data=Buffer.concat(bytes.map(part=>Buffer.from(part)));return {name,type,size:data.length,arrayBuffer:async()=>{const copy=new Uint8Array(data.length);copy.set(data);return copy.buffer}} as unknown as File}
 const blobBytes=(blob:Blob)=>new Promise<Uint8Array>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(new Uint8Array(reader.result as ArrayBuffer));reader.onerror=()=>reject(reader.error);reader.readAsArrayBuffer(blob)})
