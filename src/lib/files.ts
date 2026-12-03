@@ -33,7 +33,7 @@ export function formatBytes(bytes: number): string {
   let value = bytes / 1024
   let unit = 0
   while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++ }
-  return `${value.toFixed(value >= 100 ? 0 : value >= 10 ? 1 : 2)} ${units[unit]}`
+  return `${Number(value.toFixed(value >= 100 ? 0 : value >= 10 ? 1 : 2))} ${units[unit]}`
 }
 export function capabilityFor(category: FileCategory, operation: Operation): Capability {
   if (operation === 'inspect') {
