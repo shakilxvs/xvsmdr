@@ -1,6 +1,6 @@
 # XVSMDR
 
-A privacy-first browser workspace for inspecting and cleaning metadata in common image, document and media formats.
+A privacy-first browser workspace for inspecting and removing supported personal metadata from common image, document and media formats.
 
 ## Working operations
 
@@ -17,7 +17,7 @@ All processing runs locally in the browser. Original files are never overwritten
 | Video | Browser-readable duration and dimensions | Not supported |
 | Legacy Office (DOC, PPT, XLS), RTF, ODP, ODS | Recognized but not parsed by this build | Not supported |
 
-**Important limitations:** A successful clean operation only covers the explicitly listed metadata structures. It does not promise forensic removal of every possible embedded property. PDF attachments, comments, signatures, hidden objects and page-content metadata may remain. Office comments, tracked revisions and embedded objects may remain. MP3 tags stored in unsupported locations and other audio container metadata may remain. Image re-encoding can change quality, color profiles, animation and other non-pixel data. Review the output before sharing it.
+**Important limitations:** A successful clean operation only covers the explicitly listed personal metadata structures. Content Credentials (C2PA) are provenance records, not ordinary personal metadata, and are deliberately not silently removed. Files containing detected C2PA markers are skipped so their provenance is not erased. AI detectors may analyze image pixels or other signals; metadata cleanup cannot make a file reliably pass as a camera original or change its origin. It does not promise forensic removal of every possible embedded property. PDF attachments, comments, signatures, hidden objects and page-content metadata may remain. Office comments, tracked revisions and embedded objects may remain. MP3 tags stored in unsupported locations and other audio container metadata may remain. Image re-encoding can change quality, color profiles, animation and other non-pixel data. Review the output before sharing it.
 
 Unsupported files are marked as skipped with an explanation. The original input is kept unchanged. Export copies downloads a copy for each selected file; multiple files are packaged as a ZIP.
 

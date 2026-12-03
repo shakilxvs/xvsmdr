@@ -7,6 +7,15 @@ export type MetadataEntry = { key: string; value: string; group: string }
 export type Inspection = { category: FileCategory; entries: MetadataEntry[]; notices: string[] }
 export type CleanResult = { blob: Blob; notices: string[] }
 
+/**
+ * Content Credentials (C2PA) are provenance records, not ordinary personal
+ * metadata. Never silently discard them during a privacy-cleaning operation.
+ */
+export function containsContentCredentials(bytes: Uint8Array): boolean {
+  const sample = new TextDecoder('latin1').decode(bytes)
+  return /c2pa|c2pa-manifest|content credentials/i.test(sample)
+}
+
 const printable = (value: unknown): string => value instanceof Date
   ? value.toISOString()
   : typeof value === 'object' ? JSON.stringify(value) : String(value)
@@ -154,6 +163,8 @@ export async function cleanImageMetadata(file:File):Promise<CleanResult> {
   const ext=extensionOf(file.name)
   if(!['jpg','jpeg','png','webp'].includes(ext)) throw new Error('Image cleaning currently supports JPEG, PNG and WebP only.')
   if(typeof createImageBitmap==='undefined') throw new Error('This browser does not support local image re-encoding.')
+  const sourceBytes=new Uint8Array(await file.arrayBuffer())
+  if(containsContentCredentials(sourceBytes)) throw new Error('This file contains Content Credentials (C2PA). XVSMDR will not silently remove provenance records. The original was left unchanged.')
   const bitmap=await createImageBitmap(file)
   try {
     const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height
@@ -162,11 +173,15 @@ export async function cleanImageMetadata(file:File):Promise<CleanResult> {
     const type=ext==='jpg'||ext==='jpeg'?'image/jpeg':ext==='png'?'image/png':'image/webp'
     const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('Image export failed.')),type,0.96))
     if(!blob.type) throw new Error('The browser could not encode this image.')
+    const remaining=await exifr.parse(blob,{tiff:true,exif:true,gps:true,iptc:true,xmp:true,icc:false}).catch(()=>undefined)
+    if(remaining && Object.keys(remaining).some(key=>/gps|latitude|longitude|xmp|iptc|artist|copyright|owner|serial/i.test(key))) throw new Error('The exported image still contains readable personal metadata. No cleaned copy was provided.')
     return {blob,notices:['Image was re-encoded. This removes common embedded metadata, but may change image compression or discard animation, color profiles and other non-pixel data.']}
   } finally {bitmap.close()}
 }
 
 export async function cleanPdfMetadata(file:File):Promise<CleanResult> {
+  const sourceBytes=new Uint8Array(await file.arrayBuffer())
+  if(containsContentCredentials(sourceBytes)) throw new Error('This PDF contains Content Credentials (C2PA). XVSMDR will not silently remove provenance records. The original was left unchanged.')
   const pdf=await PDFDocument.load(await file.arrayBuffer(),{updateMetadata:false})
   const infoRef=pdf.context.trailerInfo.Info
   if(infoRef){const info=pdf.context.lookup(infoRef) as unknown as {delete?:(key:PDFName)=>void};if(info.delete)for(const key of ['Title','Author','Subject','Keywords','Creator','Producer','CreationDate','ModDate'])info.delete(PDFName.of(key))}
@@ -175,6 +190,8 @@ export async function cleanPdfMetadata(file:File):Promise<CleanResult> {
 }
 
 export async function cleanOfficeMetadata(file:File):Promise<CleanResult> {
+  const sourceBytes=new Uint8Array(await file.arrayBuffer())
+  if(containsContentCredentials(sourceBytes)) throw new Error('This Office file contains Content Credentials (C2PA). XVSMDR will not silently remove provenance records. The original was left unchanged.')
   const ext=extensionOf(file.name)
   if(!['docx','pptx','xlsx'].includes(ext)) throw new Error('Only DOCX, PPTX and XLSX package files can be cleaned.')
   const zip=await JSZip.loadAsync(await file.arrayBuffer())
