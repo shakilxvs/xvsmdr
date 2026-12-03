@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { Activity, ArrowDownToLine, ArrowRight, AudioLines, Check, ChevronDown, CircleHelp, File as FileIcon, FileAudio, FileImage, FileText, Film, Folder, FolderOpen, HardDrive, Info, LockKeyhole, Menu, Search, ShieldCheck, Sparkles, Upload, X } from 'lucide-react'
 import { useDropzone } from 'react-dropzone'
 import { categoryOf, fileLabel, formatBytes, type FileCategory } from './lib/files'
-import { inspectFile, type Inspection } from './lib/metadata'
+import { inspectFile, cleanFile, type Inspection } from './lib/metadata'
 import { downloadBlob, zipOutputs, type ExportItem } from './lib/export'
 
 type WorkspaceFile = { id:string; file:File; path:string; category:FileCategory; status:'ready'|'reading'|'done'|'error'; inspection?:Inspection; output?:Blob; error?:string }
@@ -71,23 +71,24 @@ function App(){
   }
   const toggle=(fileId:string)=>setSelected(s=>s.includes(fileId)?s.filter(x=>x!==fileId):[...s,fileId])
   const startClean=async()=>{
-    setActiveTab('clean')
-    const pdfs=chosen.filter(f=>f.category==='pdf')
-    if(!pdfs.length){setNotice('Cleaning is currently implemented for common PDF document properties. Other formats remain unchanged.');return}
-    setBusy(true)
-    for(const item of pdfs){
+    if(!chosen.length){setNotice('Choose at least one file first.');return}
+    setActiveTab('clean');setBusy(true)
+    let cleaned=0,skipped=0
+    for(const item of chosen){
       try{
-        const {removePdfMetadata}=await import('./lib/metadata')
-        const output=await removePdfMetadata(item.file)
-        const verify=new File([output],item.file.name,{type:'application/pdf'})
-        const check=await inspectFile(verify)
-        const hasCommon=['Title','Author','Subject','Keywords','Creator','Producer'].some(k=>check.entries.some(e=>e.key===k&&e.value&&e.value!=='[]'))
-        setFiles(old=>old.map(f=>f.id===item.id?{...f,output,status:'done',inspection:check,error:hasCommon?'Some properties may remain after cleaning.':undefined}:f))
-      }catch{
-        setFiles(old=>old.map(f=>f.id===item.id?{...f,status:'error',error:'PDF could not be safely cleaned. Original kept unchanged.'}:f))
+        const result=await cleanFile(item.file)
+        const outputFile=new File([result.blob],item.file.name,{type:item.file.type||result.blob.type,lastModified:Date.now()})
+        const check=await inspectFile(outputFile)
+        setFiles(old=>old.map(f=>f.id===item.id?{...f,output:result.blob,status:'done',inspection:check,error:undefined}:f))
+        cleaned++
+      }catch(error){
+        skipped++
+        const message=error instanceof Error?error.message:'Could not clean this file.'
+        setFiles(old=>old.map(f=>f.id===item.id?{...f,status:'error',error:message,output:undefined}:f))
       }
     }
-    setBusy(false);setNotice('PDF cleaning attempt finished. Re-inspect exported copies. Cleaning common properties does not guarantee removal of every metadata stream.')
+    setBusy(false)
+    setNotice('Cleaning finished: '+cleaned+' file(s) cleaned, '+skipped+' skipped. Originals were not changed. Export copies to save the results.')
   }
   return <div className="app-shell">
     <header className="topbar">
@@ -112,13 +113,13 @@ function App(){
           </div>:<div className="library">
             <div className="library-toolbar"><div><h3>Your files <span className="count">{files.length}</span></h3><p>Only available in this browser session</p></div><div className="library-actions"><button className="secondary-button small" onClick={e=>{e.stopPropagation();open()}}><Upload size={14}/> Add files</button><button className="secondary-button small" onClick={e=>{e.stopPropagation();addFolder()}}><FolderOpen size={14}/> Add folder</button></div></div>
             <div className="filters"><div className="searchbox"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Find a file"/></div><select value={activeCategory} onChange={e=>setActiveCategory(e.target.value as FileCategory|'all')} aria-label="Filter by file type"><option value="all">All formats</option>{categories.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select></div>
-            <div className="file-list">{visible.map(f=>{const Icon=categories.find(c=>c.key===f.category)?.icon||FileIcon;return <div className={selected.includes(f.id)?'file-row file-row-selected':'file-row'} key={f.id}><label className="file-check"><input type="checkbox" checked={selected.includes(f.id)} onChange={()=>toggle(f.id)}/><span/></label><div className="file-icon"><Icon size={18}/></div><div className="file-info"><b>{f.file.name}</b><span>{fileLabel(f.category)} · {formatBytes(f.file.size)}{f.path!==f.file.name?' · '+f.path:''}</span></div><span className={'status status-'+f.status}>{f.status==='ready'?'Ready':f.status==='reading'?'Inspecting':f.status==='done'?'Inspected':'Error'}</span><button className="row-remove" aria-label={'Remove '+f.file.name} onClick={()=>{setFiles(old=>old.filter(x=>x.id!==f.id));setSelected(s=>s.filter(x=>x!==f.id))}}><X size={16}/></button></div>})}</div>
+            <div className="file-list">{visible.map(f=>{const Icon=categories.find(c=>c.key===f.category)?.icon||FileIcon;return <div className={selected.includes(f.id)?'file-row file-row-selected':'file-row'} key={f.id}><label className="file-check"><input type="checkbox" checked={selected.includes(f.id)} onChange={()=>toggle(f.id)}/><span/></label><div className="file-icon"><Icon size={18}/></div><div className="file-info"><b>{f.file.name}</b><span>{fileLabel(f.category)} · {formatBytes(f.file.size)}{f.path!==f.file.name?' · '+f.path:''}</span></div><span className={'status status-'+f.status}>{f.status==='ready'?'Ready':f.status==='reading'?'Inspecting':f.status==='done'?(f.output?'Cleaned':'Inspected'):'Error'}</span><button className="row-remove" aria-label={'Remove '+f.file.name} onClick={()=>{setFiles(old=>old.filter(x=>x.id!==f.id));setSelected(s=>s.filter(x=>x!==f.id))}}><X size={16}/></button></div>})}</div>
             <div className="library-footer"><span>{selected.length} selected</span><div><button className="quiet-button" onClick={e=>{e.stopPropagation();setSelected(files.map(f=>f.id))}}>Select all</button><button className="quiet-button" onClick={e=>{e.stopPropagation();removeSelected()}}>Remove</button></div></div>
             <div className="work-actions"><button className="secondary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();inspectSelected()}}><Search size={15}/> Inspect metadata</button><button className="secondary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();startClean()}}><Sparkles size={15}/> Clean compatible</button><button className="primary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();exportSelected()}}><ArrowDownToLine size={15}/> Export copies</button></div>
           </div>}
           {notice&&<div className="notice" role="status"><Info size={15}/>{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss"><X size={14}/></button></div>}
         </div>
-        {chosen.some(f=>f.inspection)&&<div className="results-panel"><div className="results-heading"><div><span className="eyebrow">INSPECTION RESULTS</span><h3>What’s inside</h3></div><span className="result-count">{chosen.filter(f=>f.inspection).length} inspected</span></div>{chosen.filter(f=>f.inspection).map(f=><article className="result-file" key={f.id}><div className="result-file-title"><b>{f.file.name}</b><span>{f.inspection?.entries.length||0} readable properties</span></div>{f.inspection?.entries.length?<div className="metadata-grid">{f.inspection.entries.map((entry,i)=><div className="metadata-pair" key={i}><span>{entry.key}</span><b>{entry.value}</b></div>)}</div>:null}{f.inspection?.notices.map((n,i)=><p className="limitation" key={i}><Info size={14}/>{n}</p>)}</article>)}</div>}
+        {chosen.some(f=>f.inspection)&&<div className="results-panel"><div className="results-heading"><div><span className="eyebrow">INSPECTION RESULTS</span><h3>What’s inside</h3></div><span className="result-count">{chosen.filter(f=>f.inspection).length} inspected</span></div>{chosen.filter(f=>f.inspection).map(f=><article className="result-file" key={f.id}><div className="result-file-title"><b>{f.file.name}</b><span>{f.inspection?.entries.length||0} readable properties</span></div>{f.inspection?.entries.length?<div className="metadata-grid">{f.inspection.entries.map((entry,i)=><div className="metadata-pair" key={i}><span>{entry.key}</span><b>{entry.value}</b></div>)}</div>:null}{f.inspection?.notices.map((n,i)=><p className="limitation" key={i}><Info size={14}/>{n}</p>)}{f.error&&<p className="limitation"><Info size={14}/>{f.error}</p>}{f.output&&<p className="limitation"><Check size={14}/>A cleaned copy is ready to export. Your original file was not changed.</p>}</article>)}</div>}
       </section>
       <section className="formats-section" id="features"><div className="section-heading"><div><span className="eyebrow">BUILT FOR REAL FILES</span><h2>One calm place for every format.</h2><p>Capabilities are format-specific and shown honestly.</p></div><a className="text-link" href="/help">View compatibility <ArrowRight size={15}/></a></div><div className="format-grid">{categories.map(({key,label,icon:Icon})=><div className="format-tile" key={key}><div className="format-icon"><Icon size={19}/></div><b>{label}</b><span>{key==='image'?'JPG, PNG, WebP, TIFF':key==='audio'?'MP3, WAV, FLAC, M4A':key==='video'?'MP4, MOV, MKV, WebM':key==='pdf'?'PDF properties':key==='document'?'DOC, DOCX, RTF':key==='presentation'?'PPT, PPTX, ODP':'XLS, XLSX, CSV, ODS'}</span></div>)}</div></section>
       <section className="privacy-section"><div className="privacy-icon"><ShieldCheck size={24}/></div><div><span className="eyebrow">PRIVATE BY DEFAULT</span><h2>Your files stay yours.</h2><p>XVSMDR is designed to process selected files inside your browser. There is no upload queue, cloud drive or account to create. Some complex file operations remain format-dependent.</p><a href="/privacy" className="text-link">Read our privacy approach <ArrowRight size={15}/></a></div><div className="privacy-stat"><b>0</b><span>file uploads to our servers</span></div></section>

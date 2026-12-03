@@ -1,29 +1,36 @@
 # XVSMDR
 
-A privacy-first browser workspace for inspecting and managing metadata in images, audio, video and documents.
+A privacy-first browser workspace for inspecting and cleaning metadata in common image, document and media formats.
 
-## Current status
+## Working operations
 
-This repository is an active work in progress. The initial interface and local file workspace are in place. Image EXIF inspection and common PDF information-property inspection are implemented. PDF information-property editing and clearing are available as limited operations.
+All processing runs locally in the browser. Original files are never overwritten.
 
-Audio, video and Office document metadata adapters are not yet implemented. Do not treat an unsupported format as processed. Removing common PDF information properties does not guarantee removal of XMP, embedded attachments, comments, signatures, hidden objects or every metadata stream.
+| Format | Inspection | Cleaning |
+| --- | --- | --- |
+| JPEG, PNG, WebP | EXIF, IPTC and XMP where readable | Re-encode a clean copy (may change compression, profiles or animation) |
+| PDF | Common Info properties, page count and XMP presence | Clear Info properties and the catalog XMP reference |
+| DOCX, PPTX, XLSX | Standard core and application properties | Remove core, application and custom property package parts |
+| MP3 | Common ID3v2 text frames | Strip leading ID3v2 and trailing ID3v1 tags |
+| WAV | RIFF INFO tags and browser-readable technical properties | Remove the RIFF INFO chunk |
+| Other audio | Browser-readable duration and file details where supported | Not supported |
+| Video | Browser-readable duration and dimensions | Not supported |
+| Legacy Office (DOC, PPT, XLS), RTF, ODP, ODS | Recognized but not parsed by this build | Not supported |
 
-## Principles
+**Important limitations:** A successful clean operation only covers the explicitly listed metadata structures. It does not promise forensic removal of every possible embedded property. PDF attachments, comments, signatures, hidden objects and page-content metadata may remain. Office comments, tracked revisions and embedded objects may remain. MP3 tags stored in unsupported locations and other audio container metadata may remain. Image re-encoding can change quality, color profiles, animation and other non-pixel data. Review the output before sharing it.
 
-- Local-first processing. Selected files are handled in the browser.
-- No account or remote file storage is required by the workspace.
-- Original files are never overwritten.
-- Export creates new copies.
-- Format-specific limitations are stated instead of claiming unsupported operations succeeded.
+Unsupported files are marked as skipped with an explanation. The original input is kept unchanged. Export copies downloads a copy for each selected file; multiple files are packaged as a ZIP.
 
-## Development
+## Development and verification
 
 ```bash
 npm install
-npm run dev
-npm test
+npm run test
 npm run build
+npm run dev
 ```
+
+Automated tests cover file classification, archive property removal, MP3 ID3 removal, WAV INFO removal and PDF Info cleanup while preserving document pages.
 
 ## Deployment
 
@@ -35,8 +42,6 @@ Build command: `npm install && npm run build`
 
 Output directory: `dist`
 
-For GitHub Actions deployment, configure repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The token needs Cloudflare Pages deployment permissions for the target account.
+## Privacy and SEO
 
-## SEO
-
-The app includes a canonical URL, social sharing metadata, robots.txt and a sitemap. Search indexing and rankings depend on a successfully deployed public site, crawlability, useful page content and external search-engine processing.
+Files are not uploaded to an XVSMDR server by these tools. The site includes a canonical URL, social metadata, robots.txt and sitemap.xml. Search visibility depends on crawlability, useful content and search-engine indexing.
