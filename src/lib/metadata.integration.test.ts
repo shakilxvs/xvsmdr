@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import JSZip from 'jszip'
 import { PDFDocument } from 'pdf-lib'
 import { Buffer } from 'node:buffer'
-import { cleanFile, inspectFile, containsContentCredentials, findContentCredentials, stripWebPMetadata } from './metadata'
+import { cleanFile, inspectFile, containsContentCredentials, findContentCredentials, stripWebPMetadata, stripPngPersonalMetadata, stripJpegPersonalMetadata } from './metadata'
 
 const asFile=(bytes:Uint8Array[],name:string,type='application/octet-stream')=>{const data=Buffer.concat(bytes.map(part=>Buffer.from(part)));return {name,type,size:data.length,arrayBuffer:async()=>{const copy=new Uint8Array(data.length);copy.set(data);return copy.buffer}} as unknown as File}
 const blobBytes=(blob:Blob)=>new Promise<Uint8Array>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(new Uint8Array(reader.result as ArrayBuffer));reader.onerror=()=>reject(reader.error);reader.readAsArrayBuffer(blob)})
@@ -62,17 +62,18 @@ describe('WebP metadata stripping',()=>{
     return out
   }
   const join=(parts:Uint8Array[])=>{const size=parts.reduce((n,p)=>n+p.length,0),out=new Uint8Array(size);let offset=0;for(const p of parts){out.set(p,offset);offset+=p.length}return out}
-  it('removes ICC, EXIF and XMP chunks, fixes feature flags and preserves image data',()=>{
+  it('removes EXIF and XMP while preserving ICC and image data',()=>{
     const features=new Uint8Array(10);features[0]=0x2c;features[1]=7
     const vp8Data=new Uint8Array([11,22,33,44,55,66])
     const parts=[tag('RIFF'),new Uint8Array(4),tag('WEBP'),chunk('VP8X',features),chunk('ICCP',new Uint8Array([1,2,3])),chunk('EXIF',new Uint8Array([4,5])),chunk('XMP ',new Uint8Array([6,7,8])),chunk('VP8 ',vp8Data)]
     const input=join(parts);new DataView(input.buffer).setUint32(4,input.length-8,true)
     const result=stripWebPMetadata(input)
-    expect(result.removedChunks).toEqual(['ICCP','EXIF','XMP '])
-    expect(new TextDecoder().decode(result.bytes).includes('ICCP')).toBe(false)
+    expect(result.removedChunks).toEqual(['EXIF','XMP '])
+    expect(new TextDecoder().decode(result.bytes).includes('ICCP')).toBe(true)
     expect(new TextDecoder().decode(result.bytes).includes('EXIF')).toBe(false)
     expect(new TextDecoder().decode(result.bytes).includes('XMP ')).toBe(false)
-    expect(result.bytes[20]&0x2c).toBe(0)
+    expect(result.bytes[20]&0x0c).toBe(0)
+    expect(result.bytes[20]&0x20).toBe(0x20)
     expect(Array.from(result.bytes.slice(-vp8Data.length))).toEqual(Array.from(vp8Data))
     expect(new DataView(result.bytes.buffer).getUint32(4,true)).toBe(result.bytes.length-8)
   })
@@ -81,7 +82,69 @@ describe('WebP metadata stripping',()=>{
     const vp8Data=new Uint8Array([9,8,7,6])
     const parts=[tag('RIFF'),new Uint8Array(4),tag('WEBP'),chunk('VP8X',features),chunk('VP8 ',vp8Data)]
     const input=join(parts);new DataView(input.buffer).setUint32(4,input.length-8,true)
-    expect(()=>stripWebPMetadata(input)).toThrow('No supported EXIF, XMP or ICC metadata chunks')
+    expect(()=>stripWebPMetadata(input)).toThrow('No supported EXIF or XMP personal metadata chunks')
+  })
+})
+
+
+describe('PNG personal metadata stripping',()=>{
+  const tag=(value:string)=>new TextEncoder().encode(value)
+  const chunk=(name:string,payload:Uint8Array)=>{
+    const out=new Uint8Array(12+payload.length)
+    new DataView(out.buffer).setUint32(0,payload.length,false);out.set(tag(name),4);out.set(payload,8)
+    return out
+  }
+  const file=(parts:Uint8Array[])=>{
+    const sig=new Uint8Array([137,80,78,71,13,10,26,10])
+    const size=sig.length+parts.reduce((n,p)=>n+p.length,0),out=new Uint8Array(size)
+    out.set(sig);let offset=8;for(const part of parts){out.set(part,offset);offset+=part.length}return out
+  }
+  it('removes EXIF, text and timestamp chunks while preserving image and color chunks',()=>{
+    const input=file([
+      chunk('IHDR',new Uint8Array(13)),chunk('sRGB',new Uint8Array([0])),
+      chunk('eXIf',tag('GPS personal data')),chunk('tEXt',tag('Author\u0000Name')),
+      chunk('zTXt',tag('Comment\u0000\u0000compressed')),chunk('iTXt',tag('Description\u0000\u0000\u0000\u0000Text')),
+      chunk('tIME',new Uint8Array(7)),chunk('IDAT',new Uint8Array([1,2,3,4])),chunk('IEND',new Uint8Array())
+    ])
+    const result=stripPngPersonalMetadata(input)
+    expect(result.removedChunks).toEqual(['eXIf','tEXt','zTXt','iTXt','tIME'])
+    const outputText=new TextDecoder().decode(result.bytes)
+    for(const removed of ['eXIf','tEXt','zTXt','iTXt','tIME'])expect(outputText.includes(removed)).toBe(false)
+    expect(outputText.includes('sRGB')).toBe(true);expect(outputText.includes('IDAT')).toBe(true)
+    expect(new DataView(result.bytes.buffer).getUint32(4,false)).toBe(result.bytes.length-8)
+  })
+  it('does not create an output when PNG has no supported personal metadata',()=>{
+    const input=file([chunk('IHDR',new Uint8Array(13)),chunk('IDAT',new Uint8Array([1,2])),chunk('IEND',new Uint8Array())])
+    expect(()=>stripPngPersonalMetadata(input)).toThrow('No supported personal PNG metadata')
+  })
+})
+
+describe('JPEG personal metadata stripping',()=>{
+  const tag=(value:string)=>new TextEncoder().encode(value)
+  const segment=(marker:number,payload:Uint8Array)=>{
+    const out=new Uint8Array(4+payload.length);out.set([0xff,marker],0)
+    new DataView(out.buffer).setUint16(2,payload.length+2,false);out.set(payload,4);return out
+  }
+  it('removes EXIF, XMP, IPTC and comments while preserving ICC and scan bytes',()=>{
+    const scan=new Uint8Array([0xff,0xda,0,2,0x11,0x22,0xff,0xd9])
+    const parts=[
+      new Uint8Array([0xff,0xd8]),segment(0xe1,tag('Exif\u0000\u0000GPS')),
+      segment(0xe1,tag('http://ns.adobe.com/xap/1.0/\u0000<x:xmpmeta/>')),
+      segment(0xed,tag('Photoshop 3.0\u0000IPTC')),segment(0xfe,tag('private comment')),
+      segment(0xe2,tag('ICC_PROFILE\u0000profile data')),scan
+    ]
+    const input=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let offset=0
+    for(const part of parts){input.set(part,offset);offset+=part.length}
+    const result=stripJpegPersonalMetadata(input),outputText=new TextDecoder('latin1').decode(result.bytes)
+    expect(result.removedChunks).toEqual(['APP1-EXIF','APP1-XMP','APP13-IPTC','COM'])
+    expect(outputText.includes('Exif')).toBe(false);expect(outputText.includes('xap/1.0')).toBe(false)
+    expect(outputText.includes('Photoshop 3.0')).toBe(false);expect(outputText.includes('private comment')).toBe(false)
+    expect(outputText.includes('ICC_PROFILE')).toBe(true)
+    expect(Array.from(result.bytes.slice(-scan.length))).toEqual(Array.from(scan))
+  })
+  it('does not create an output when JPEG has no supported personal metadata',()=>{
+    const scan=new Uint8Array([0xff,0xd8,0xff,0xda,0,2,1,0xff,0xd9])
+    expect(()=>stripJpegPersonalMetadata(scan)).toThrow('No supported personal JPEG metadata')
   })
 })
 

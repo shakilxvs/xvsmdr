@@ -74,7 +74,9 @@ export function findContentCredentials(bytes: Uint8Array): ContentCredentialsInf
       const length=(bytes[offset]<<8)|bytes[offset+1]
       if(length<2 || offset+length>bytes.length) break
       const payloadStart=offset+2,payloadLength=length-2
-      if(marker===0xeb && payloadLength>=4 && ascii(payloadStart,4)==='C2PA') return {format:'JPEG',marker:'APP11 C2PA marker'}
+      // C2PA embeds its JUMBF manifest in contiguous JPEG APP11 segments.
+      // Preserve APP11 conservatively: this segment can carry authenticity provenance.
+      if(marker===0xeb) return {format:'JPEG',marker:'APP11 provenance-capable segment'}
       offset+=length
     }
   }
@@ -84,6 +86,88 @@ export function findContentCredentials(bytes: Uint8Array): ContentCredentialsInf
 export function containsContentCredentials(bytes: Uint8Array): boolean {
   return findContentCredentials(bytes)!==null
 }
+export type ContainerStripResult = { bytes: Uint8Array; removedChunks: string[] }
+
+const PNG_SIGNATURE = new Uint8Array([137,80,78,71,13,10,26,10])
+const textAt = (bytes:Uint8Array,offset:number,length:number) => String.fromCharCode(...bytes.slice(offset,offset+length))
+
+/**
+ * Removes PNG metadata chunks that can carry personal/descriptive data.
+ * Pixel data, animation chunks and rendering chunks are kept intact.
+ */
+export function stripPngPersonalMetadata(input:Uint8Array):ContainerStripResult {
+  if(input.length<8 || !PNG_SIGNATURE.every((value,index)=>input[index]===value)) throw new Error('Invalid PNG signature.')
+  const removable=new Set(['eXIf','tEXt','zTXt','iTXt','tIME'])
+  const chunks:Uint8Array[]=[]
+  const removedChunks:string[]=[]
+  let offset=8,foundIend=false
+  while(offset+12<=input.length){
+    const length=new DataView(input.buffer,input.byteOffset+offset,4).getUint32(0,false)
+    const type=textAt(input,offset+4,4)
+    const end=offset+12+length
+    if(end>input.length) throw new Error('Malformed PNG chunk length.')
+    const raw=input.slice(offset,end)
+    if(removable.has(type)) removedChunks.push(type)
+    else chunks.push(raw)
+    offset=end
+    if(type==='IEND'){foundIend=true;break}
+  }
+  if(!foundIend || offset!==input.length) throw new Error('PNG end marker is missing or trailing data is present.')
+  if(!removedChunks.length) throw new Error('No supported personal PNG metadata chunks were found. The original was not changed.')
+  const output=new Uint8Array(8+chunks.reduce((sum,chunk)=>sum+chunk.length,0))
+  output.set(input.slice(0,8),0)
+  let cursor=8
+  for(const chunk of chunks){output.set(chunk,cursor);cursor+=chunk.length}
+  return {bytes:output,removedChunks}
+}
+
+/**
+ * Removes JPEG EXIF, XMP, IPTC and comment segments. ICC profiles and the
+ * compressed image scan are preserved to avoid unnecessary color/quality loss.
+ */
+export function stripJpegPersonalMetadata(input:Uint8Array):ContainerStripResult {
+  if(input.length<4 || input[0]!==0xff || input[1]!==0xd8) throw new Error('Invalid JPEG start-of-image marker.')
+  const parts:Uint8Array[]=[input.slice(0,2)]
+  const removedChunks:string[]=[]
+  let offset=2,foundEnd=false
+  while(offset<input.length){
+    const start=offset
+    if(input[offset]!==0xff) throw new Error('Malformed JPEG marker sequence.')
+    while(offset<input.length && input[offset]===0xff) offset++
+    if(offset>=input.length) throw new Error('Truncated JPEG marker.')
+    const marker=input[offset++]
+    if(marker===0xd9){parts.push(input.slice(start));foundEnd=true;break}
+    if(marker===0xda){
+      if(offset+2>input.length) throw new Error('Truncated JPEG scan header.')
+      const length=(input[offset]<<8)|input[offset+1]
+      if(length<2 || offset+length>input.length) throw new Error('Malformed JPEG scan header.')
+      parts.push(input.slice(start));foundEnd=true;break
+    }
+    if(marker===0x01 || (marker>=0xd0 && marker<=0xd7)){
+      parts.push(input.slice(start,offset));continue
+    }
+    if(offset+2>input.length) throw new Error('Truncated JPEG segment length.')
+    const length=(input[offset]<<8)|input[offset+1]
+    if(length<2 || offset+length>input.length) throw new Error('Malformed JPEG segment length.')
+    const end=offset+length,payloadStart=offset+2,payloadLength=length-2
+    const payload=textAt(input,payloadStart,Math.min(payloadLength,64))
+    const isExif=marker===0xe1 && payload.startsWith('Exif\u0000\u0000')
+    const isXmp=marker===0xe1 && (payload.startsWith('http://ns.adobe.com/xap/1.0/') || payload.startsWith('http://ns.adobe.com/xmp/extension/'))
+    const isIptc=marker===0xed && payload.startsWith('Photoshop 3.0\u0000')
+    const isComment=marker===0xfe
+    if(isExif || isXmp || isIptc || isComment){
+      removedChunks.push(isExif?'APP1-EXIF':isXmp?'APP1-XMP':isIptc?'APP13-IPTC':'COM')
+    }else parts.push(input.slice(start,end))
+    offset=end
+  }
+  if(!foundEnd) throw new Error('JPEG end-of-image or scan data was not found.')
+  if(!removedChunks.length) throw new Error('No supported personal JPEG metadata segments were found. The original was not changed.')
+  const length=parts.reduce((sum,part)=>sum+part.length,0),output=new Uint8Array(length)
+  let cursor=0
+  for(const part of parts){output.set(part,cursor);cursor+=part.length}
+  return {bytes:output,removedChunks}
+}
+
 export type WebPMetadataStripResult = { bytes: Uint8Array; removedChunks: string[] }
 
 export function stripWebPMetadata(input: Uint8Array): WebPMetadataStripResult {
@@ -97,19 +181,19 @@ export function stripWebPMetadata(input: Uint8Array): WebPMetadataStripResult {
     const size=new DataView(input.buffer,input.byteOffset+offset+4,4).getUint32(0,true)
     const start=offset+8,end=start+size+(size&1)
     if(end>input.length) throw new Error('Malformed WebP chunk length.')
-    if(['ICCP','EXIF','XMP '].includes(tag)){removedChunks.push(tag)}
+    if(['EXIF','XMP '].includes(tag)){removedChunks.push(tag)}
     else {
       const chunk=input.slice(offset,end)
       if(tag==='VP8X'){
         if(size!==10) throw new Error('Invalid VP8X feature header.')
-        chunk[8] &= ~0x2c
+        chunk[8] &= ~0x0c
       }
       chunks.push({tag,bytes:chunk})
     }
     offset=end
   }
   if(offset!==input.length) throw new Error('Trailing or truncated data in WebP container.')
-  if(!removedChunks.length) throw new Error('No supported EXIF, XMP or ICC metadata chunks were found. No cleaned copy was created.')
+  if(!removedChunks.length) throw new Error('No supported EXIF or XMP personal metadata chunks were found. No cleaned copy was created.')
   const total=12+chunks.reduce((sum,chunk)=>sum+chunk.bytes.length,0)
   const output=new Uint8Array(total)
   output.set(input.slice(0,12),0)
@@ -268,27 +352,23 @@ export async function inspectFile(file: File): Promise<Inspection> {
 
 export async function cleanImageMetadata(file:File):Promise<CleanResult> {
   const ext=extensionOf(file.name)
-  if(!['jpg','jpeg','png','webp'].includes(ext)) throw new Error('Image cleaning currently supports JPEG, PNG and WebP only.')
+  if(!['jpg','jpeg','png','webp'].includes(ext)) throw new Error('Personal metadata cleaning currently supports JPEG, PNG and WebP.')
   const sourceBytes=new Uint8Array(await file.arrayBuffer())
   const provenance=findContentCredentials(sourceBytes)
   if(provenance) throw new ProvenancePreservedError(provenance)
-  if(ext==='webp'){
-    const result=stripWebPMetadata(sourceBytes)
-    return {blob:new Blob([result.bytes.buffer.slice(result.bytes.byteOffset,result.bytes.byteOffset+result.bytes.byteLength) as ArrayBuffer],{type:'image/webp'}),notices:[`Removed WebP metadata chunks: ${result.removedChunks.join(', ')}. The ICC color profile was removed and color appearance may vary slightly. Image bitstream and animation chunks were preserved.`]}
+  const result=ext==='jpg'||ext==='jpeg'
+    ? stripJpegPersonalMetadata(sourceBytes)
+    : ext==='png'
+      ? stripPngPersonalMetadata(sourceBytes)
+      : stripWebPMetadata(sourceBytes)
+  const type=ext==='jpg'||ext==='jpeg'?'image/jpeg':ext==='png'?'image/png':'image/webp'
+  const copy=result.bytes.slice()
+  const blob=new Blob([copy.buffer as ArrayBuffer],{type})
+  const remaining=await exifr.parse(blob,{tiff:true,exif:true,gps:true,iptc:true,xmp:true,icc:false}).catch(()=>undefined)
+  if(remaining && Object.keys(remaining).some(key=>/gps|latitude|longitude|xmp|iptc|artist|copyright|owner|serial|imageDescription|userComment/i.test(key))){
+    throw new Error('Verification found readable personal metadata in the output. No cleaned copy was provided.')
   }
-  if(typeof createImageBitmap==='undefined') throw new Error('This browser does not support local image re-encoding.')
-  const bitmap=await createImageBitmap(file)
-  try {
-    const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height
-    const ctx=canvas.getContext('2d');if(!ctx) throw new Error('Canvas is unavailable.')
-    ctx.drawImage(bitmap,0,0)
-    const type=ext==='jpg'||ext==='jpeg'?'image/jpeg':ext==='png'?'image/png':'image/webp'
-    const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('Image export failed.')),type,0.96))
-    if(!blob.type) throw new Error('The browser could not encode this image.')
-    const remaining=await exifr.parse(blob,{tiff:true,exif:true,gps:true,iptc:true,xmp:true,icc:false}).catch(()=>undefined)
-    if(remaining && Object.keys(remaining).some(key=>/gps|latitude|longitude|xmp|iptc|artist|copyright|owner|serial/i.test(key))) throw new Error('The exported image still contains readable personal metadata. No cleaned copy was provided.')
-    return {blob,notices:['Image was re-encoded. This removes common embedded metadata, but may change image compression or discard animation, color profiles and other non-pixel data.']}
-  } finally {bitmap.close()}
+  return {blob,notices:[`Removed supported personal metadata: ${result.removedChunks.join(', ')}. Image data and ICC color profile were preserved. Content Credentials are handled separately and are not removed.`]}
 }
 
 export async function cleanPdfMetadata(file:File):Promise<CleanResult> {

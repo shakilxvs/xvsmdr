@@ -1,47 +1,51 @@
 # XVSMDR
 
-A privacy-first browser workspace for inspecting and removing supported personal metadata from common image, document and media formats.
+An ad-free, privacy-first browser workspace for inspecting and removing supported personal metadata from images, PDFs, Office documents and media.
 
-## Working operations
+## Privacy-first scope
 
-All processing runs locally in the browser. Original files are never overwritten.
+XVSMDR is designed to remove personal/descriptive metadata such as GPS coordinates, device/camera identifiers, author fields, comments, timestamps and embedded EXIF/IPTC/XMP fields where the format-specific cleaner supports them.
 
-| Format | Inspection | Cleaning |
+It does not fabricate camera models, GPS coordinates, capture times or provenance. It does not remove or invalidate Content Credentials (C2PA). When a supported provenance marker is detected, the file is shown as **Protected**, and no cleaned copy is generated. AI detectors and platform labels may use signals other than ordinary metadata; XVSMDR does not promise detector avoidance or AI-label removal.
+
+## Current format support
+
+| Format | Inspection | Personal metadata cleaning |
 | --- | --- | --- |
-| JPEG, PNG, WebP | EXIF, IPTC and XMP where readable | Re-encode a clean copy (may change compression, profiles or animation) |
-| PDF | Common Info properties, page count and XMP presence | Clear Info properties and the catalog XMP reference |
-| DOCX, PPTX, XLSX | Standard core and application properties | Remove core, application and custom property package parts |
-| MP3 | Common ID3v2 text frames | Strip leading ID3v2 and trailing ID3v1 tags |
-| WAV | RIFF INFO tags and browser-readable technical properties | Remove the RIFF INFO chunk |
-| Other audio | Browser-readable duration and file details where supported | Not supported |
-| Video | Browser-readable duration and dimensions | Not supported |
-| Legacy Office (DOC, PPT, XLS), RTF, ODP, ODS | Recognized but not parsed by this build | Not supported |
+| JPEG | EXIF, GPS, IPTC, XMP and readable image properties | Removes EXIF, XMP, IPTC APP13 resources and JPEG comments. Preserves ICC color profile and compressed image scan. |
+| PNG | EXIF, XMP and readable image properties | Removes eXIf, tEXt, zTXt, iTXt and tIME chunks. Preserves pixel, animation and color-rendering chunks. |
+| WebP | EXIF, XMP and readable image properties | Removes EXIF and XMP chunks. Preserves ICC color profile, image bitstream and animation chunks. |
+| PDF | Common Info properties, page count and XMP presence | Clears common Info properties and catalog XMP reference. Does not remove attachments, comments, signatures, hidden objects or embedded files. |
+| DOCX, PPTX, XLSX | Standard core and application properties | Removes standard core, application and custom property parts and their package references. |
+| MP3 | Common ID3v2 text frames | Removes leading ID3v2 and trailing ID3v1 tags. |
+| WAV | RIFF INFO tags and browser-readable technical properties | Removes the RIFF INFO chunk. |
+| Video | Browser-readable duration and dimensions | No video metadata cleaner in this build. |
+| Other image/audio formats and legacy Office formats | Format/browser dependent | Not supported unless listed above. |
 
-**Important limitations:** A successful clean operation only covers the explicitly listed personal metadata structures. Content Credentials (C2PA) are provenance records, not ordinary personal metadata, and are deliberately not silently removed. Files containing detected C2PA markers are skipped so their provenance is not erased. AI detectors may analyze image pixels or other signals; metadata cleanup cannot make a file reliably pass as a camera original or change its origin. It does not promise forensic removal of every possible embedded property. PDF attachments, comments, signatures, hidden objects and page-content metadata may remain. Office comments, tracked revisions and embedded objects may remain. MP3 tags stored in unsupported locations and other audio container metadata may remain. Image re-encoding can change quality, color profiles, animation and other non-pixel data. Review the output before sharing it.
+**Color profiles:** ICC profiles are preserved by default because they affect color appearance and are not ordinarily personal identifiers.
 
-Unsupported files are marked as skipped with an explanation. The original input is kept unchanged. Export copies downloads a copy for each selected file; multiple files are packaged as a ZIP.
+**Provenance:** C2PA Content Credentials are authenticity/provenance information, not ordinary personal metadata. Their format markers are detected structurally where supported and preserved. PNG uses a caBX chunk; C2PA uses JPEG APP11 segments for JPEG manifests. A provenance-protected file is not silently modified.
 
-## Development and verification
+## Export behavior
 
-```bash
-npm install
-npm run test
-npm run build
-npm run dev
-```
+- Cleaning mode exports only files for which a cleaned output was actually generated.
+- Unsupported, unchanged or provenance-protected files are not exported as cleaned copies.
+- Originals are never overwritten.
+- Multiple successful outputs are packaged into a ZIP archive.
+- The user receives format-specific notices about what was removed and what remains.
 
-Automated tests cover file classification, archive property removal, MP3 ID3 removal, WAV INFO removal and PDF Info cleanup while preserving document pages.
+## Local development
+
+Install dependencies with npm install, run automated tests with npm run test, build with npm run build, and start development with npm run dev.
 
 ## Deployment
 
-Cloudflare Pages project: `xvsmdr`
+Cloudflare Pages project: xvsmdr
 
-Production branch: `main`
+Production branch: main
 
-Build command: `npm install && npm run build`
+Build command: npm install && npm run build
 
-Output directory: `dist`
+Output directory: dist
 
-## Privacy and SEO
-
-Files are not uploaded to an XVSMDR server by these tools. The site includes a canonical URL, social metadata, robots.txt and sitemap.xml. Search visibility depends on crawlability, useful content and search-engine indexing.
+Files are processed in the browser and are not uploaded to an XVSMDR server by the metadata operations.
