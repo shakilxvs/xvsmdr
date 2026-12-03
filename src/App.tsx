@@ -2,10 +2,10 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { Activity, ArrowDownToLine, ArrowRight, AudioLines, Check, ChevronDown, CircleHelp, File as FileIcon, FileAudio, FileImage, FileText, Film, Folder, FolderOpen, HardDrive, Info, LockKeyhole, Menu, Search, ShieldCheck, Sparkles, Upload, X } from 'lucide-react'
 import { useDropzone } from 'react-dropzone'
 import { categoryOf, fileLabel, formatBytes, type FileCategory } from './lib/files'
-import { inspectFile, cleanFile, type Inspection } from './lib/metadata'
+import { inspectFile, cleanFile, ProvenancePreservedError, type Inspection } from './lib/metadata'
 import { downloadBlob, zipOutputs, type ExportItem } from './lib/export'
 
-type WorkspaceFile = { id:string; file:File; path:string; category:FileCategory; status:'ready'|'reading'|'done'|'error'; inspection?:Inspection; output?:Blob; error?:string }
+type WorkspaceFile = { id:string; file:File; path:string; category:FileCategory; status:'ready'|'reading'|'done'|'error'|'protected'; inspection?:Inspection; output?:Blob; error?:string }
 const id = () => crypto.randomUUID()
 const categories: {key:FileCategory;label:string;icon:typeof FileIcon}[] = [
   {key:'image',label:'Images',icon:FileImage},{key:'audio',label:'Audio',icon:FileAudio},{key:'video',label:'Video',icon:Film},{key:'pdf',label:'PDF',icon:FileText},{key:'document',label:'Word',icon:FileIcon},{key:'presentation',label:'Slides',icon:FileText},{key:'spreadsheet',label:'Sheets',icon:FileText}
@@ -89,8 +89,11 @@ function App(){
       }catch(error){
         skipped++
         const message=error instanceof Error?error.message:'Could not clean this file.'
+        const isProtected=error instanceof ProvenancePreservedError
         failureDetails.push(item.file.name+': '+message)
-        setFiles(old=>old.map(f=>f.id===item.id?{...f,status:'error',error:message,output:undefined}:f))
+        let inspection=item.inspection
+        if(isProtected&&!inspection){try{inspection=await inspectFile(item.file)}catch{/* keep the protection explanation visible even if inspection is unavailable */}}
+        setFiles(old=>old.map(f=>f.id===item.id?{...f,status:isProtected?'protected':'error',error:message,output:undefined,inspection}:f))
       }
     }
     setBusy(false)
@@ -119,7 +122,7 @@ function App(){
           </div>:<div className="library">
             <div className="library-toolbar"><div><h3>Your files <span className="count">{files.length}</span></h3><p>Only available in this browser session</p></div><div className="library-actions"><button className="secondary-button small" onClick={e=>{e.stopPropagation();open()}}><Upload size={14}/> Add files</button><button className="secondary-button small" onClick={e=>{e.stopPropagation();addFolder()}}><FolderOpen size={14}/> Add folder</button></div></div>
             <div className="filters"><div className="searchbox"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Find a file"/></div><select value={activeCategory} onChange={e=>setActiveCategory(e.target.value as FileCategory|'all')} aria-label="Filter by file type"><option value="all">All formats</option>{categories.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select></div>
-            <div className="file-list">{visible.map(f=>{const Icon=categories.find(c=>c.key===f.category)?.icon||FileIcon;return <div className={selected.includes(f.id)?'file-row file-row-selected':'file-row'} key={f.id}><label className="file-check"><input type="checkbox" checked={selected.includes(f.id)} onChange={()=>toggle(f.id)}/><span/></label><div className="file-icon"><Icon size={18}/></div><div className="file-info"><b>{f.file.name}</b><span>{fileLabel(f.category)} · {formatBytes(f.file.size)}{f.path!==f.file.name?' · '+f.path:''}</span>{f.error&&<span className="file-error">{f.error}</span>}</div><span className={'status status-'+(f.error?.includes('Content Credentials')?'protected':f.status)}>{f.status==='ready'?'Ready':f.status==='reading'?'Inspecting':f.status==='done'?(f.output?'Cleaned':'Inspected'):f.error?.includes('Content Credentials')?'Protected':'Error'}</span><button className="row-remove" aria-label={'Remove '+f.file.name} onClick={()=>{setFiles(old=>old.filter(x=>x.id!==f.id));setSelected(s=>s.filter(x=>x!==f.id))}}><X size={16}/></button></div>})}</div>
+            <div className="file-list">{visible.map(f=>{const Icon=categories.find(c=>c.key===f.category)?.icon||FileIcon;return <div className={selected.includes(f.id)?'file-row file-row-selected':'file-row'} key={f.id}><label className="file-check"><input type="checkbox" checked={selected.includes(f.id)} onChange={()=>toggle(f.id)}/><span/></label><div className="file-icon"><Icon size={18}/></div><div className="file-info"><b>{f.file.name}</b><span>{fileLabel(f.category)} · {formatBytes(f.file.size)}{f.path!==f.file.name?' · '+f.path:''}</span>{f.error&&<span className="file-error">{f.error}</span>}</div><span className={'status status-'+f.status}>{f.status==='ready'?'Ready':f.status==='reading'?'Inspecting':f.status==='done'?(f.output?'Cleaned':'Inspected'):f.status==='protected'?'Protected':'Error'}</span><button className="row-remove" aria-label={'Remove '+f.file.name} onClick={()=>{setFiles(old=>old.filter(x=>x.id!==f.id));setSelected(s=>s.filter(x=>x!==f.id))}}><X size={16}/></button></div>})}</div>
             <div className="library-footer"><span>{selected.length} selected</span><div><button className="quiet-button" onClick={e=>{e.stopPropagation();setSelected(files.map(f=>f.id))}}>Select all</button><button className="quiet-button" onClick={e=>{e.stopPropagation();removeSelected()}}>Remove</button></div></div>
             <div className="work-actions"><button className="secondary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();inspectSelected()}}><Search size={15}/> Inspect metadata</button><button className="secondary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();startClean()}}><Sparkles size={15}/> Clean compatible</button><button className="primary-button" disabled={!selected.length||busy||(activeTab==='clean'&&!chosen.some(f=>f.output))} onClick={e=>{e.stopPropagation();exportSelected()}}><ArrowDownToLine size={15}/> {activeTab==='clean'?'Export cleaned copies':'Export originals'}</button></div>
           </div>}

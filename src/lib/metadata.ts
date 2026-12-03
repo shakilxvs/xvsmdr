@@ -19,7 +19,22 @@ export type CleanResult = { blob: Blob; notices: string[] }
  *
  * Other containers need their own parser and are not inferred from text.
  */
-export function containsContentCredentials(bytes: Uint8Array): boolean {
+export type ContentCredentialsInfo = { format: string; marker: string }
+
+export class ProvenancePreservedError extends Error {
+  readonly code = 'PROVENANCE_PRESERVED'
+  constructor(info: ContentCredentialsInfo) {
+    super('Content Credentials detected in '+info.format+' ('+info.marker+'). This authenticity record is preserved, so XVSMDR did not create a cleaned copy.')
+    this.name = 'ProvenancePreservedError'
+  }
+}
+
+/**
+ * Detect Content Credentials from format-defined container structures.
+ * Arbitrary text scans are deliberately avoided because compressed pixel
+ * data may contain the same character sequences by coincidence.
+ */
+export function findContentCredentials(bytes: Uint8Array): ContentCredentialsInfo | null {
   const ascii=(offset:number,length:number)=>String.fromCharCode(...bytes.slice(offset,offset+length))
   const pngSignature=[137,80,78,71,13,10,26,10]
   if(bytes.length>=8 && pngSignature.every((value,index)=>bytes[index]===value)){
@@ -27,13 +42,12 @@ export function containsContentCredentials(bytes: Uint8Array): boolean {
     while(offset+12<=bytes.length){
       const size=new DataView(bytes.buffer,bytes.byteOffset+offset,4).getUint32(0,false)
       const type=ascii(offset+4,4)
-      if(type==='caBX') return true
-      const end=offset+12+size
-      if(end>bytes.length) return false
-      offset=end
+      if(offset+12+size>bytes.length) return null
+      if(type==='caBX') return {format:'PNG',marker:'caBX chunk'}
+      offset+=12+size
       if(type==='IEND') break
     }
-    return false
+    return null
   }
   if(bytes.length>=12 && ascii(0,4)==='RIFF'){
     let offset=12
@@ -41,11 +55,11 @@ export function containsContentCredentials(bytes: Uint8Array): boolean {
       const type=ascii(offset,4)
       const size=new DataView(bytes.buffer,bytes.byteOffset+offset+4,4).getUint32(0,true)
       const end=offset+8+size+(size&1)
-      if(end>bytes.length) return false
-      if(type==='C2PA') return true
+      if(end>bytes.length) return null
+      if(type==='C2PA') return {format:'RIFF',marker:'C2PA chunk'}
       offset=end
     }
-    return false
+    return null
   }
   if(bytes.length>=4 && bytes[0]===0xff && bytes[1]===0xd8){
     let offset=2
@@ -59,15 +73,17 @@ export function containsContentCredentials(bytes: Uint8Array): boolean {
       if(offset+2>bytes.length) break
       const length=(bytes[offset]<<8)|bytes[offset+1]
       if(length<2 || offset+length>bytes.length) break
-      const payloadStart=offset+2
-      const payloadLength=length-2
-      if(marker===0xeb && payloadLength>=4 && ascii(payloadStart,4)==='C2PA') return true
+      const payloadStart=offset+2,payloadLength=length-2
+      if(marker===0xeb && payloadLength>=4 && ascii(payloadStart,4)==='C2PA') return {format:'JPEG',marker:'APP11 C2PA marker'}
       offset+=length
     }
   }
-  return false
+  return null
 }
 
+export function containsContentCredentials(bytes: Uint8Array): boolean {
+  return findContentCredentials(bytes)!==null
+}
 export type WebPMetadataStripResult = { bytes: Uint8Array; removedChunks: string[] }
 
 export function stripWebPMetadata(input: Uint8Array): WebPMetadataStripResult {
@@ -206,11 +222,14 @@ export async function inspectFile(file: File): Promise<Inspection> {
   const notices:string[]=[]
   if(category==='image') {
     const ext=extensionOf(file.name)
+    const sourceBytes=new Uint8Array(await file.arrayBuffer())
+    const provenance=findContentCredentials(sourceBytes)
+    if(provenance) notices.push('Content Credentials found: '+provenance.format+' '+provenance.marker+'. This is provenance information, not camera/GPS metadata. XVSMDR preserves it and marks the file Protected.')
     if(!['jpg','jpeg','png','webp','tif','tiff','heic','heif','avif','dng','cr2','nef','arw'].includes(ext)) notices.push('Image format recognized, but metadata parsing depends on browser support.')
     try {
       const data=await exifr.parse(file,{tiff:true,exif:true,gps:true,iptc:true,xmp:true,icc:false})
       if(data) Object.entries(data).forEach(([key,value])=>addEntry(entries,key,value,key.toLowerCase().includes('gps')?'Location':'Image'))
-      else notices.push('No readable EXIF, IPTC or XMP metadata was found.')
+      else notices.push('No readable EXIF, IPTC or XMP personal metadata was found.')
     } catch { notices.push('The image metadata parser could not read this file.') }
   } else if(category==='pdf') {
     try {
@@ -251,7 +270,8 @@ export async function cleanImageMetadata(file:File):Promise<CleanResult> {
   const ext=extensionOf(file.name)
   if(!['jpg','jpeg','png','webp'].includes(ext)) throw new Error('Image cleaning currently supports JPEG, PNG and WebP only.')
   const sourceBytes=new Uint8Array(await file.arrayBuffer())
-  if(containsContentCredentials(sourceBytes)) throw new Error('This file contains Content Credentials or a JUMBF provenance record. XVSMDR will not silently remove provenance. The original was left unchanged.')
+  const provenance=findContentCredentials(sourceBytes)
+  if(provenance) throw new ProvenancePreservedError(provenance)
   if(ext==='webp'){
     const result=stripWebPMetadata(sourceBytes)
     return {blob:new Blob([result.bytes.buffer.slice(result.bytes.byteOffset,result.bytes.byteOffset+result.bytes.byteLength) as ArrayBuffer],{type:'image/webp'}),notices:[`Removed WebP metadata chunks: ${result.removedChunks.join(', ')}. The ICC color profile was removed and color appearance may vary slightly. Image bitstream and animation chunks were preserved.`]}

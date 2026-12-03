@@ -23,13 +23,23 @@ describe('provenance detection is container-aware',()=>{
     bytes.set(signature);bytes.set(incidental,signature.length);bytes.set(end,signature.length+incidental.length)
     expect(containsContentCredentials(bytes)).toBe(false)
   })
-  it('detects the format-defined caBX C2PA chunk in PNG',()=>{
+  it('detects the format-defined caBX C2PA chunk in PNG and identifies it',()=>{
     const signature=new Uint8Array([137,80,78,71,13,10,26,10])
     const c2pa=pngChunk('caBX',tag('manifest'))
     const end=pngChunk('IEND',new Uint8Array())
     const bytes=new Uint8Array(signature.length+c2pa.length+end.length)
     bytes.set(signature);bytes.set(c2pa,signature.length);bytes.set(end,signature.length+c2pa.length)
     expect(containsContentCredentials(bytes)).toBe(true)
+    expect(findContentCredentials(bytes)).toEqual({format:'PNG',marker:'caBX chunk'})
+  })
+  it('refuses to generate a cleaned image copy when real PNG provenance is present',async()=>{
+    const signature=new Uint8Array([137,80,78,71,13,10,26,10])
+    const c2pa=pngChunk('caBX',tag('manifest'))
+    const end=pngChunk('IEND',new Uint8Array())
+    const bytes=new Uint8Array(signature.length+c2pa.length+end.length)
+    bytes.set(signature);bytes.set(c2pa,signature.length);bytes.set(end,signature.length+c2pa.length)
+    const source=asFile([bytes],'provenance.png','image/png')
+    await expect(cleanFile(source)).rejects.toThrow('Content Credentials detected in PNG (caBX chunk)')
   })
   it('detects a C2PA chunk in a RIFF container without scanning chunk payload text',()=>{
     const riffChunk=(name:string,payload:Uint8Array)=>{
