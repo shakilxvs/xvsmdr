@@ -178,7 +178,9 @@ export async function cleanOfficeMetadata(file:File):Promise<CleanResult> {
   const ext=extensionOf(file.name)
   if(!['docx','pptx','xlsx'].includes(ext)) throw new Error('Only DOCX, PPTX and XLSX package files can be cleaned.')
   const zip=await JSZip.loadAsync(await file.arrayBuffer())
-  for(const path of ['docProps/core.xml','docProps/app.xml','docProps/custom.xml']) zip.remove(path)
+  const propertyPaths=['docProps/core.xml','docProps/app.xml','docProps/custom.xml']
+  if(!propertyPaths.some(path=>zip.file(path))) throw new Error('No standard Office document properties were found to remove.')
+  for(const path of propertyPaths) zip.remove(path)
   const rels=zip.file('_rels/.rels')
   if(rels){
     let xml=await rels.async('text')
@@ -196,12 +198,13 @@ export async function cleanOfficeMetadata(file:File):Promise<CleanResult> {
 }
 
 function stripMp3Tags(bytes:Uint8Array):Uint8Array {
-  let start=0,end=bytes.length
+  let start=0,end=bytes.length,removed=false
   if(bytes.length>=10 && String.fromCharCode(...bytes.slice(0,3))==='ID3') {
     const size=((bytes[6]&0x7f)<<21)|((bytes[7]&0x7f)<<14)|((bytes[8]&0x7f)<<7)|(bytes[9]&0x7f)
-    start=Math.min(bytes.length,10+size+((bytes[5]&0x10)?10:0))
+    start=Math.min(bytes.length,10+size+((bytes[5]&0x10)?10:0));removed=true
   }
-  if(end-start>=128 && String.fromCharCode(...bytes.slice(end-128,end-125))==='TAG') end-=128
+  if(end-start>=128 && String.fromCharCode(...bytes.slice(end-128,end-125))==='TAG'){end-=128;removed=true}
+  if(!removed) throw new Error('No ID3v2 or ID3v1 tags were found in this MP3.')
   if(start>=end) throw new Error('No audio payload remained after removing tags.')
   return bytes.slice(start,end)
 }

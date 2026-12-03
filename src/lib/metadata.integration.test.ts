@@ -42,6 +42,11 @@ describe('metadata operations use real file bytes',()=>{
     expect(await blobBytes(result.blob)).toEqual(payload)
   })
 
+  it('does not claim an untagged MP3 was cleaned',async()=>{
+    const source=asFile([new Uint8Array([0xff,0xfb,0x90,0x64,1,2,3,4])],'untagged.mp3','audio/mpeg')
+    await expect(cleanFile(source)).rejects.toThrow('No ID3v2 or ID3v1 tags were found')
+  })
+
   it('removes WAV INFO chunks without damaging the audio data chunk',async()=>{
     const enc=(s:string)=>new TextEncoder().encode(s)
     const data=new Uint8Array([1,2,3,4])
