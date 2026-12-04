@@ -8,3 +8,6 @@
 .file-info .file-error{color:#8e7040;white-space:normal;overflow:visible;line-height:1.4}.status-protected{color:#8e7040}
 
 .receipt-option{display:flex;align-items:center;gap:9px;margin:16px 0 10px;color:#686b66;font-size:12px;line-height:1.4;cursor:pointer}.receipt-option input{width:15px;height:15px;margin:0;accent-color:#252622;cursor:pointer}
+
+
+.provenance-report{margin:14px 0 4px;padding:14px 16px;border:1px solid #e9e9e5;border-radius:11px;background:#fafaf8}.provenance-report-title{display:flex;align-items:center;gap:8px;font-size:11px;color:#52544e}.provenance-report-title svg{flex-shrink:0}.provenance-marker{margin-top:7px;font-size:10px;color:#7a7b73}.provenance-report p{margin:8px 0 0;font-size:10px;line-height:1.65;color:#74766e}.provenance-report .provenance-footnote{color:#92938c}.provenance-detected{background:#faf7f1;border-color:#eee3d0}.provenance-detected .provenance-report-title{color:#8b6a35}.provenance-not-detected .provenance-report-title{color:#4d785d}.provenance-not-checked .provenance-report-title{color:#777970}
