@@ -4,7 +4,8 @@ import JSZip from 'jszip'
 import { categoryOf, extensionOf, type FileCategory } from './files'
 
 export type MetadataEntry = { key: string; value: string; group: string }
-export type Inspection = { category: FileCategory; entries: MetadataEntry[]; notices: string[] }
+export type ProvenanceInspection = { status: 'detected'|'not-detected'|'not-checked'; info?: ContentCredentialsInfo; summary: string }
+export type Inspection = { category: FileCategory; entries: MetadataEntry[]; notices: string[]; provenance?: ProvenanceInspection }
 export type CleanResult = { blob: Blob; notices: string[] }
 
 /**
@@ -115,6 +116,11 @@ export function findContentCredentials(bytes: Uint8Array): ContentCredentialsInf
 
 export function containsContentCredentials(bytes: Uint8Array): boolean {
   return findContentCredentials(bytes)!==null
+}
+
+function assertNoContentCredentials(bytes: Uint8Array): void {
+  const info=findContentCredentials(bytes)
+  if(info) throw new ProvenancePreservedError(info)
 }
 export type ContainerStripResult = { bytes: Uint8Array; removedChunks: string[] }
 
@@ -334,11 +340,18 @@ export async function inspectFile(file: File): Promise<Inspection> {
   const category=categoryOf(file.name,file.type)
   const entries:MetadataEntry[]=[]
   const notices:string[]=[]
+  const ext=extensionOf(file.name)
+  const checkedExtensions=new Set(['jpg','jpeg','png','webp','wav','avi','mp4','mov','m4v','heic','heif','avif','m4a'])
+  let provenance:ProvenanceInspection={status:'not-checked',summary:'This format is outside the embedded Content Credentials container checks currently supported by XVSMDR.'}
+  if(checkedExtensions.has(ext)){
+    const containerBytes=new Uint8Array(await file.arrayBuffer())
+    const info=findContentCredentials(containerBytes)
+    provenance=info
+      ? {status:'detected',info,summary:'A supported provenance marker is present in this file container. XVSMDR preserves this record and will not create a cleaned copy.'}
+      : {status:'not-detected',summary:'No supported embedded Content Credentials marker was detected. This does not prove whether a file is AI-generated, and it cannot predict labels applied by a platform.'}
+    if(info) notices.push('Content Credentials found: '+info.format+' '+info.marker+'. This is provenance information, not camera/GPS metadata. XVSMDR preserves it and marks the file Protected.')
+  }
   if(category==='image') {
-    const ext=extensionOf(file.name)
-    const sourceBytes=new Uint8Array(await file.arrayBuffer())
-    const provenance=findContentCredentials(sourceBytes)
-    if(provenance) notices.push('Content Credentials found: '+provenance.format+' '+provenance.marker+'. This is provenance information, not camera/GPS metadata. XVSMDR preserves it and marks the file Protected.')
     if(!['jpg','jpeg','png','webp','tif','tiff','heic','heif','avif','dng','cr2','nef','arw'].includes(ext)) notices.push('Image format recognized, but metadata parsing depends on browser support.')
     try {
       const data=await exifr.parse(file,{tiff:true,exif:true,gps:true,iptc:true,xmp:true,icc:false})
@@ -377,15 +390,14 @@ export async function inspectFile(file: File): Promise<Inspection> {
     addEntry(entries,'File size (bytes)',file.size,'File');addEntry(entries,'MIME type',file.type||'Not declared','File')
     notices.push('Plain text files do not have a standard metadata container. File-system timestamps are not exposed by the browser.')
   } else notices.push('This file type is not supported yet.')
-  return {category,entries,notices}
+  return {category,entries,notices,provenance}
 }
 
 export async function cleanImageMetadata(file:File):Promise<CleanResult> {
   const ext=extensionOf(file.name)
   if(!['jpg','jpeg','png','webp'].includes(ext)) throw new Error('Personal metadata cleaning currently supports JPEG, PNG and WebP.')
   const sourceBytes=new Uint8Array(await file.arrayBuffer())
-  const provenance=findContentCredentials(sourceBytes)
-  if(provenance) throw new ProvenancePreservedError(provenance)
+  assertNoContentCredentials(sourceBytes)
   const result=ext==='jpg'||ext==='jpeg'
     ? stripJpegPersonalMetadata(sourceBytes)
     : ext==='png'
@@ -403,7 +415,7 @@ export async function cleanImageMetadata(file:File):Promise<CleanResult> {
 
 export async function cleanPdfMetadata(file:File):Promise<CleanResult> {
   const sourceBytes=new Uint8Array(await file.arrayBuffer())
-  if(containsContentCredentials(sourceBytes)) throw new Error('This PDF contains Content Credentials (C2PA). XVSMDR will not silently remove provenance records. The original was left unchanged.')
+  assertNoContentCredentials(sourceBytes)
   const pdf=await PDFDocument.load(await file.arrayBuffer(),{updateMetadata:false})
   const infoRef=pdf.context.trailerInfo.Info
   if(infoRef){const info=pdf.context.lookup(infoRef) as unknown as {delete?:(key:PDFName)=>void};if(info.delete)for(const key of ['Title','Author','Subject','Keywords','Creator','Producer','CreationDate','ModDate'])info.delete(PDFName.of(key))}
@@ -413,7 +425,7 @@ export async function cleanPdfMetadata(file:File):Promise<CleanResult> {
 
 export async function cleanOfficeMetadata(file:File):Promise<CleanResult> {
   const sourceBytes=new Uint8Array(await file.arrayBuffer())
-  if(containsContentCredentials(sourceBytes)) throw new Error('This Office file contains Content Credentials (C2PA). XVSMDR will not silently remove provenance records. The original was left unchanged.')
+  assertNoContentCredentials(sourceBytes)
   const ext=extensionOf(file.name)
   if(!['docx','pptx','xlsx'].includes(ext)) throw new Error('Only DOCX, PPTX and XLSX package files can be cleaned.')
   const zip=await JSZip.loadAsync(await file.arrayBuffer())
@@ -450,6 +462,7 @@ function stripMp3Tags(bytes:Uint8Array):Uint8Array {
 
 async function cleanWav(file:File):Promise<CleanResult> {
   const bytes=new Uint8Array(await file.arrayBuffer())
+  assertNoContentCredentials(bytes)
   if(bytes.length<12||String.fromCharCode(...bytes.slice(0,4))!=='RIFF'||String.fromCharCode(...bytes.slice(8,12))!=='WAVE') throw new Error('Invalid WAV container.')
   const chunks:Uint8Array[]=[bytes.slice(0,12)]
   let offset=12,removed=false
