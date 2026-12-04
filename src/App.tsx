@@ -3,9 +3,10 @@ import { Activity, ArrowDownToLine, ArrowRight, AudioLines, Check, ChevronDown, 
 import { useDropzone } from 'react-dropzone'
 import { categoryOf, fileLabel, formatBytes, type FileCategory } from './lib/files'
 import { inspectFile, cleanFile, ProvenancePreservedError, type Inspection } from './lib/metadata'
-import { downloadBlob, zipOutputs, type ExportItem } from './lib/export'
+import { downloadBlob, zipOutputs, makeReceiptExportItem, type ExportItem } from './lib/export'
 
-type WorkspaceFile = { id:string; file:File; path:string; category:FileCategory; status:'ready'|'reading'|'done'|'error'|'protected'; inspection?:Inspection; output?:Blob; error?:string }
+type CleanupReceipt = { schema:'xvsmdr-cleanup-receipt/v1'; tool:'XVSMDR'; operation:'personal-metadata-cleanup'; processedAt:string; sourceFile:string; outputFile:string; inputBytes:number; outputBytes:number; actions:string[]; verification:string }
+type WorkspaceFile = { id:string; file:File; path:string; category:FileCategory; status:'ready'|'reading'|'done'|'error'|'protected'; inspection?:Inspection; output?:Blob; error?:string; receipt?:CleanupReceipt }
 const id = () => crypto.randomUUID()
 const categories: {key:FileCategory;label:string;icon:typeof FileIcon}[] = [
   {key:'image',label:'Images',icon:FileImage},{key:'audio',label:'Audio',icon:FileAudio},{key:'video',label:'Video',icon:Film},{key:'pdf',label:'PDF',icon:FileText},{key:'document',label:'Word',icon:FileIcon},{key:'presentation',label:'Slides',icon:FileText},{key:'spreadsheet',label:'Sheets',icon:FileText}
@@ -30,6 +31,7 @@ function App(){
   const [query,setQuery]=useState('')
   const [activeCategory,setActiveCategory]=useState<FileCategory|'all'>('all')
   const [busy,setBusy]=useState(false)
+  const [includeReceipt,setIncludeReceipt]=useState(true)
   const [notice,setNotice]=useState('')
   const [mobileNav,setMobileNav]=useState(false)
   const [activeTab,setActiveTab]=useState<'inspect'|'clean'>('inspect')
@@ -66,8 +68,13 @@ function App(){
   const exportSelected=async()=>{
     const cleaningExport=activeTab==='clean'
     const eligible=cleaningExport?chosen.filter(f=>f.output):chosen
+    if(!eligible.length){setNotice(cleaningExport?'No verified cleaned copies are ready. Run the metadata cleaner first.':'Choose at least one file first.');return}
     const outputs:ExportItem[]=eligible.map(f=>({name:f.file.name,path:f.path,blob:cleaningExport?f.output!:f.file}))
-    if(!outputs.length){setNotice(cleaningExport?'No verified cleaned copies are ready. Run the metadata cleaner first.':'Choose at least one file first.');return}
+    if(cleaningExport&&includeReceipt){
+      for(const item of eligible){
+        if(item.receipt) outputs.push(makeReceiptExportItem(item.file.name,item.path||item.file.name,item.receipt))
+      }
+    }
     if(cleaningExport&&eligible.length<chosen.length)setNotice(eligible.length+' cleaned file(s) exported. '+(chosen.length-eligible.length)+' file(s) were skipped because cleaning did not produce an output.')
     if(outputs.length===1){downloadBlob(outputs[0].blob,outputs[0].name)}
     else {setBusy(true);try{const zip=await zipOutputs(outputs);downloadBlob(zip,cleaningExport?'xvsmdr-cleaned-export.zip':'xvsmdr-export.zip')}catch{setNotice('ZIP export failed. Try exporting a smaller selection.')}finally{setBusy(false)}}
@@ -84,7 +91,8 @@ function App(){
         const outputFile=new File([result.blob],item.file.name,{type:item.file.type||result.blob.type,lastModified:Date.now()})
         const check=await inspectFile(outputFile)
         check.notices.push(...result.notices)
-        setFiles(old=>old.map(f=>f.id===item.id?{...f,output:result.blob,status:'done',inspection:check,error:undefined}:f))
+        const receipt:CleanupReceipt={schema:'xvsmdr-cleanup-receipt/v1',tool:'XVSMDR',operation:'personal-metadata-cleanup',processedAt:new Date().toISOString(),sourceFile:item.file.name,outputFile:item.file.name,inputBytes:item.file.size,outputBytes:result.blob.size,actions:[...result.notices],verification:'The cleaned output was reopened with the XVSMDR inspection engine. This is a format-specific check, not a forensic guarantee.'}
+        setFiles(old=>old.map(f=>f.id===item.id?{...f,output:result.blob,receipt,status:'done',inspection:check,error:undefined}:f))
         cleaned++
       }catch(error){
         skipped++
@@ -124,7 +132,7 @@ function App(){
             <div className="filters"><div className="searchbox"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Find a file"/></div><select value={activeCategory} onChange={e=>setActiveCategory(e.target.value as FileCategory|'all')} aria-label="Filter by file type"><option value="all">All formats</option>{categories.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}</select></div>
             <div className="file-list">{visible.map(f=>{const Icon=categories.find(c=>c.key===f.category)?.icon||FileIcon;return <div className={selected.includes(f.id)?'file-row file-row-selected':'file-row'} key={f.id}><label className="file-check"><input type="checkbox" checked={selected.includes(f.id)} onChange={()=>toggle(f.id)}/><span/></label><div className="file-icon"><Icon size={18}/></div><div className="file-info"><b>{f.file.name}</b><span>{fileLabel(f.category)} · {formatBytes(f.file.size)}{f.path!==f.file.name?' · '+f.path:''}</span>{f.error&&<span className="file-error">{f.error}</span>}</div><span className={'status status-'+f.status}>{f.status==='ready'?'Ready':f.status==='reading'?'Inspecting':f.status==='done'?(f.output?'Cleaned':'Inspected'):f.status==='protected'?'Protected':'Error'}</span><button className="row-remove" aria-label={'Remove '+f.file.name} onClick={()=>{setFiles(old=>old.filter(x=>x.id!==f.id));setSelected(s=>s.filter(x=>x!==f.id))}}><X size={16}/></button></div>})}</div>
             <div className="library-footer"><span>{selected.length} selected</span><div><button className="quiet-button" onClick={e=>{e.stopPropagation();setSelected(files.map(f=>f.id))}}>Select all</button><button className="quiet-button" onClick={e=>{e.stopPropagation();removeSelected()}}>Remove</button></div></div>
-            <div className="work-actions"><button className="secondary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();inspectSelected()}}><Search size={15}/> Inspect metadata</button><button className="secondary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();startClean()}}><Sparkles size={15}/> Clean personal metadata</button><button className="primary-button" disabled={!selected.length||busy||(activeTab==='clean'&&!chosen.some(f=>f.output))} onClick={e=>{e.stopPropagation();exportSelected()}}><ArrowDownToLine size={15}/> {activeTab==='clean'?'Export cleaned copies':'Export originals'}</button></div>
+            {activeTab==='clean'&&<label className="receipt-option"><input type="checkbox" checked={includeReceipt} onChange={e=>setIncludeReceipt(e.target.checked)}/> Include XVSMDR cleanup receipt (.json) in export</label>}<div className="work-actions"><button className="secondary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();inspectSelected()}}><Search size={15}/> Inspect metadata</button><button className="secondary-button" disabled={!selected.length||busy} onClick={e=>{e.stopPropagation();startClean()}}><Sparkles size={15}/> Clean personal metadata</button><button className="primary-button" disabled={!selected.length||busy||(activeTab==='clean'&&!chosen.some(f=>f.output))} onClick={e=>{e.stopPropagation();exportSelected()}}><ArrowDownToLine size={15}/> {activeTab==='clean'?'Export cleaned copies':'Export originals'}</button></div>
           </div>}
           {notice&&<div className="notice" role="status"><Info size={15}/>{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss"><X size={14}/></button></div>}
         </div>

@@ -6,3 +6,5 @@
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 
 .file-info .file-error{color:#8e7040;white-space:normal;overflow:visible;line-height:1.4}.status-protected{color:#8e7040}
+
+.receipt-option{display:flex;align-items:center;gap:9px;margin:16px 0 10px;color:#686b66;font-size:12px;line-height:1.4;cursor:pointer}.receipt-option input{width:15px;height:15px;margin:0;accent-color:#252622;cursor:pointer}

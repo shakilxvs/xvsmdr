@@ -29,6 +29,7 @@ It does not fabricate camera models, GPS coordinates, capture times or provenanc
 ## Export behavior
 
 - Cleaning mode exports only files for which a cleaned output was actually generated.
+- By default, cleaning exports include an adjacent `.xvsmdr.json` processing receipt for each output. The receipt records the actual processing time, source/output filenames and sizes, operation notes, and the verification method. It identifies processing by XVSMDR; it is not a camera-original or authenticity certificate. The option can be turned off in the workspace.
 - Unsupported, unchanged or provenance-protected files are not exported as cleaned copies.
 - Originals are never overwritten.
 - Multiple successful outputs are packaged into a ZIP archive.
