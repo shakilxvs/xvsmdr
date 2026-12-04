@@ -3,9 +3,9 @@ import { Activity, ArrowDownToLine, ArrowRight, AudioLines, Check, ChevronDown, 
 import { useDropzone } from 'react-dropzone'
 import { categoryOf, fileLabel, formatBytes, type FileCategory } from './lib/files'
 import { inspectFile, cleanFile, ProvenancePreservedError, type Inspection } from './lib/metadata'
-import { downloadBlob, zipOutputs, makeReceiptExportItem, type ExportItem } from './lib/export'
+import { downloadBlob, zipOutputs, makeReceiptExportItem, sha256Hex, type ExportItem } from './lib/export'
 
-type CleanupReceipt = { schema:'xvsmdr-cleanup-receipt/v1'; tool:'XVSMDR'; operation:'personal-metadata-cleanup'; processedAt:string; sourceFile:string; outputFile:string; inputBytes:number; outputBytes:number; actions:string[]; verification:string }
+type CleanupReceipt = { schema:'xvsmdr-cleanup-receipt/v2'; tool:'XVSMDR'; operation:'personal-metadata-cleanup'; processedAt:string; sourceFile:string; outputFile:string; inputBytes:number; outputBytes:number; actions:string[]; fingerprints:{algorithm:'SHA-256';source:string|null;output:string|null;note:string}; provenanceCheck:{status:'detected'|'not-detected'|'not-checked';marker?:string;summary:string}; verification:{reopened:true;readableProperties:string[];summary:string} }
 type WorkspaceFile = { id:string; file:File; path:string; category:FileCategory; status:'ready'|'reading'|'done'|'error'|'protected'; inspection?:Inspection; output?:Blob; error?:string; receipt?:CleanupReceipt }
 const id = () => crypto.randomUUID()
 const categories: {key:FileCategory;label:string;icon:typeof FileIcon}[] = [
@@ -91,7 +91,36 @@ function App(){
         const outputFile=new File([result.blob],item.file.name,{type:item.file.type||result.blob.type,lastModified:Date.now()})
         const check=await inspectFile(outputFile)
         check.notices.push(...result.notices)
-        const receipt:CleanupReceipt={schema:'xvsmdr-cleanup-receipt/v1',tool:'XVSMDR',operation:'personal-metadata-cleanup',processedAt:new Date().toISOString(),sourceFile:item.file.name,outputFile:item.file.name,inputBytes:item.file.size,outputBytes:result.blob.size,actions:[...result.notices],verification:'The cleaned output was reopened with the XVSMDR inspection engine. This is a format-specific check, not a forensic guarantee.'}
+        const [sourceFingerprint,outputFingerprint]=await Promise.all([sha256Hex(item.file),sha256Hex(result.blob)])
+        const provenance=check.provenance||{status:'not-checked' as const,summary:'This output format is outside the embedded Content Credentials checks currently supported by XVSMDR.'}
+        const readableProperties=check.entries.map(entry=>entry.key)
+        const receipt:CleanupReceipt={
+          schema:'xvsmdr-cleanup-receipt/v2',
+          tool:'XVSMDR',
+          operation:'personal-metadata-cleanup',
+          processedAt:new Date().toISOString(),
+          sourceFile:item.file.name,
+          outputFile:item.file.name,
+          inputBytes:item.file.size,
+          outputBytes:result.blob.size,
+          actions:[...result.notices],
+          fingerprints:{
+            algorithm:'SHA-256',
+            source:sourceFingerprint,
+            output:outputFingerprint,
+            note:'Fingerprints identify exact file bytes. A null value means hashing was skipped because the file was larger than 128 MiB, Web Crypto was unavailable, or hashing failed.'
+          },
+          provenanceCheck:{
+            status:provenance.status,
+            marker:provenance.info?provenance.info.format+' · '+provenance.info.marker:undefined,
+            summary:provenance.summary
+          },
+          verification:{
+            reopened:true,
+            readableProperties,
+            summary:'The output was reopened and inspected by XVSMDR. The listed properties are only what the current format parser can read; this is not a forensic guarantee that every metadata location is empty.'
+          }
+        }
         setFiles(old=>old.map(f=>f.id===item.id?{...f,output:result.blob,receipt,status:'done',inspection:check,error:undefined}:f))
         cleaned++
       }catch(error){
@@ -136,7 +165,7 @@ function App(){
           </div>}
           {notice&&<div className="notice" role="status"><Info size={15}/>{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss"><X size={14}/></button></div>}
         </div>
-        {chosen.some(f=>f.inspection)&&<div className="results-panel"><div className="results-heading"><div><span className="eyebrow">INSPECTION RESULTS</span><h3>What’s inside</h3></div><span className="result-count">{chosen.filter(f=>f.inspection).length} inspected</span></div>{chosen.filter(f=>f.inspection).map(f=><article className="result-file" key={f.id}><div className="result-file-title"><b>{f.file.name}</b><span>{f.inspection?.entries.length||0} readable properties</span></div>{f.inspection?.provenance&&<div className={'provenance-report provenance-'+f.inspection.provenance.status}><div className="provenance-report-title"><ShieldCheck size={15}/><b>{f.inspection.provenance.status==='detected'?'Content Credentials detected':f.inspection.provenance.status==='not-detected'?'No supported provenance marker detected':'Provenance check not available'}</b></div>{f.inspection.provenance.info&&<div className="provenance-marker">{f.inspection.provenance.info.format} · {f.inspection.provenance.info.marker}</div>}<p>{f.inspection.provenance.summary}</p><p className="provenance-footnote">This checks embedded container markers only. XVSMDR does not identify AI-generated content or predict social platform labels.</p></div>}{f.inspection?.entries.length?<div className="metadata-grid">{f.inspection.entries.map((entry,i)=><div className="metadata-pair" key={i}><span>{entry.key}</span><b>{entry.value}</b></div>)}</div>:null}{f.inspection?.notices.map((n,i)=><p className="limitation" key={i}><Info size={14}/>{n}</p>)}{f.error&&<p className="limitation"><Info size={14}/>{f.error}</p>}{f.output&&<p className="limitation"><Check size={14}/>A cleaned copy is ready to export. Your original file was not changed.</p>}</article>)}</div>}
+        {chosen.some(f=>f.inspection)&&<div className="results-panel"><div className="results-heading"><div><span className="eyebrow">INSPECTION RESULTS</span><h3>What’s inside</h3></div><span className="result-count">{chosen.filter(f=>f.inspection).length} inspected</span></div>{chosen.filter(f=>f.inspection).map(f=><article className="result-file" key={f.id}><div className="result-file-title"><b>{f.file.name}</b><span>{f.inspection?.entries.length||0} readable properties</span></div>{f.inspection?.provenance&&<div className={'provenance-report provenance-'+f.inspection.provenance.status}><div className="provenance-report-title"><ShieldCheck size={15}/><b>{f.inspection.provenance.status==='detected'?'Content Credentials detected':f.inspection.provenance.status==='not-detected'?'No supported provenance marker detected':'Provenance check not available'}</b></div>{f.inspection.provenance.info&&<div className="provenance-marker">{f.inspection.provenance.info.format} · {f.inspection.provenance.info.marker}</div>}<p>{f.inspection.provenance.summary}</p><p className="provenance-footnote">This checks embedded container markers only. XVSMDR does not identify AI-generated content or predict social platform labels.</p></div>}{f.inspection?.entries.length?<div className="metadata-grid">{f.inspection.entries.map((entry,i)=><div className="metadata-pair" key={i}><span>{entry.key}</span><b>{entry.value}</b></div>)}</div>:null}{f.inspection?.notices.map((n,i)=><p className="limitation" key={i}><Info size={14}/>{n}</p>)}{f.error&&<p className="limitation"><Info size={14}/>{f.error}</p>}{f.output&&<p className="limitation"><Check size={14}/>A cleaned copy is ready to export. Your original file was not changed.</p>}{f.receipt&&<div className="audit-report"><div className="audit-heading"><ShieldCheck size={15}/><b>Cleanup verification</b><span>{formatBytes(f.receipt.inputBytes)} → {formatBytes(f.receipt.outputBytes)}</span></div><p>{f.receipt.verification.summary}</p><div className="audit-detail"><span>Readable properties after cleaning</span><b>{f.receipt.verification.readableProperties.length?f.receipt.verification.readableProperties.join(', '):'None reported by this parser'}</b></div><div className="audit-detail"><span>Provenance check</span><b>{f.receipt.provenanceCheck.status==='detected'?'Detected':f.receipt.provenanceCheck.status==='not-detected'?'Not detected':'Not checked'}{f.receipt.provenanceCheck.marker?' · '+f.receipt.provenanceCheck.marker:''}</b></div><div className="audit-hashes"><span>Original SHA-256</span><code>{f.receipt.fingerprints.source||'Not available'}</code><span>Cleaned copy SHA-256</span><code>{f.receipt.fingerprints.output||'Not available'}</code></div><p className="audit-note">{f.receipt.fingerprints.note}</p></div>}</article>)}</div>}
       </section>
       <section className="formats-section" id="features"><div className="section-heading"><div><span className="eyebrow">BUILT FOR REAL FILES</span><h2>One calm place for every format.</h2><p>Capabilities are format-specific and shown honestly.</p></div><a className="text-link" href="/help">View compatibility <ArrowRight size={15}/></a></div><div className="format-grid">{categories.map(({key,label,icon:Icon})=><div className="format-tile" key={key}><div className="format-icon"><Icon size={19}/></div><b>{label}</b><span>{key==='image'?'JPG, PNG, WebP, TIFF':key==='audio'?'MP3, WAV, FLAC, M4A':key==='video'?'MP4, MOV, MKV, WebM':key==='pdf'?'PDF properties':key==='document'?'DOC, DOCX, RTF':key==='presentation'?'PPT, PPTX, ODP':'XLS, XLSX, CSV, ODS'}</span></div>)}</div></section>
       <section className="privacy-section"><div className="privacy-icon"><ShieldCheck size={24}/></div><div><span className="eyebrow">PRIVATE BY DEFAULT</span><h2>Your files stay yours.</h2><p>XVSMDR processes selected files inside your browser. It removes supported personal metadata, does not fabricate camera or location details, and preserves detected Content Credentials. Some complex file operations remain format-dependent.</p><a href="/privacy" className="text-link">Read our privacy approach <ArrowRight size={15}/></a></div><div className="privacy-stat"><b>0</b><span>file uploads to our servers</span></div></section>
