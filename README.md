@@ -24,6 +24,11 @@ It does not fabricate camera models, GPS coordinates, capture times or provenanc
 
 **Color profiles:** ICC profiles are preserved by default because they affect color appearance and are not ordinarily personal identifiers.
 
+## Inspection report
+
+Readable properties are grouped into Location, Device & capture, Author & identity, Descriptions & tags, and Other details. The categories are intended to make review easier. They are heuristic labels, not a definitive sensitivity classification or a complete inventory of every possible metadata location in a file. The property count reflects only fields read by the current format parser.
+
+
 **Provenance:** C2PA Content Credentials are authenticity/provenance information, not ordinary personal metadata. XVSMDR checks structural markers in supported PNG (`caBX`), JPEG (APP11 JUMBF), RIFF (including WebP/WAV/AVI) and ISO-BMFF containers (including MP4/MOV/HEIF/AVIF). A detected record is preserved and the file is shown as **Protected**. A **not detected** result means only that these supported markers were not found by the current parser. It is not an AI-origin verdict and cannot predict social-platform labels. Formats outside this scope, and files over 128 MB, are reported as **Not checked** rather than receiving a misleading negative result.
 
 ## Export behavior
