@@ -343,13 +343,15 @@ export async function inspectFile(file: File): Promise<Inspection> {
   const ext=extensionOf(file.name)
   const checkedExtensions=new Set(['jpg','jpeg','png','webp','wav','avi','mp4','mov','m4v','heic','heif','avif','m4a'])
   let provenance:ProvenanceInspection={status:'not-checked',summary:'This format is outside the embedded Content Credentials container checks currently supported by XVSMDR.'}
-  if(checkedExtensions.has(ext)){
+  if(checkedExtensions.has(ext) && file.size<=128*1024*1024){
     const containerBytes=new Uint8Array(await file.arrayBuffer())
     const info=findContentCredentials(containerBytes)
     provenance=info
       ? {status:'detected',info,summary:'A supported provenance marker is present in this file container. XVSMDR preserves this record and will not create a cleaned copy.'}
       : {status:'not-detected',summary:'No supported embedded Content Credentials marker was detected. This does not prove whether a file is AI-generated, and it cannot predict labels applied by a platform.'}
     if(info) notices.push('Content Credentials found: '+info.format+' '+info.marker+'. This is provenance information, not camera/GPS metadata. XVSMDR preserves it and marks the file Protected.')
+  } else if(checkedExtensions.has(ext)) {
+    provenance={status:'not-checked',summary:'This file is larger than 128 MB. XVSMDR skipped the full-file provenance scan to avoid excessive in-browser memory use.'}
   }
   if(category==='image') {
     if(!['jpg','jpeg','png','webp','tif','tiff','heic','heif','avif','dng','cr2','nef','arw'].includes(ext)) notices.push('Image format recognized, but metadata parsing depends on browser support.')
