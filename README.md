@@ -24,7 +24,7 @@ It does not fabricate camera models, GPS coordinates, capture times or provenanc
 
 **Color profiles:** ICC profiles are preserved by default because they affect color appearance and are not ordinarily personal identifiers.
 
-**Provenance:** C2PA Content Credentials are authenticity/provenance information, not ordinary personal metadata. Their format markers are detected structurally where supported and preserved. PNG uses a caBX chunk; C2PA uses JPEG APP11 segments for JPEG manifests. A provenance-protected file is not silently modified.
+**Provenance:** C2PA Content Credentials are authenticity/provenance information, not ordinary personal metadata. XVSMDR checks structural markers in supported PNG (`caBX`), JPEG (APP11 JUMBF), RIFF (including WebP/WAV/AVI) and ISO-BMFF containers (including MP4/MOV/HEIF/AVIF). A detected record is preserved and the file is shown as **Protected**. A **not detected** result means only that these supported markers were not found by the current parser. It is not an AI-origin verdict and cannot predict social-platform labels. Formats outside this scope, and files over 128 MB, are reported as **Not checked** rather than receiving a misleading negative result.
 
 ## Export behavior
 
