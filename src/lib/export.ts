@@ -11,7 +11,7 @@ export function downloadBlob(blob:Blob,filename:string):void{
 }
 
 export type CleanupReceipt = {
- schema:'xvsmdr-cleanup-receipt/v1'
+ schema:'xvsmdr-cleanup-receipt/v2'
  tool:'XVSMDR'
  operation:'personal-metadata-cleanup'
  processedAt:string
@@ -20,7 +20,22 @@ export type CleanupReceipt = {
  inputBytes:number
  outputBytes:number
  actions:string[]
- verification:string
+ fingerprints:{
+  algorithm:'SHA-256'
+  source:string|null
+  output:string|null
+  note:string
+ }
+ provenanceCheck:{
+  status:'detected'|'not-detected'|'not-checked'
+  marker?:string
+  summary:string
+ }
+ verification:{
+  reopened:true
+  readableProperties:string[]
+  summary:string
+ }
 }
 export function makeReceiptExportItem(name:string,path:string,receipt:CleanupReceipt):ExportItem{
  const receiptName=name+'.xvsmdr.json'
