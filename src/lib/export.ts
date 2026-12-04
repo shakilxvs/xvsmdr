@@ -27,3 +27,17 @@ export function makeReceiptExportItem(name:string,path:string,receipt:CleanupRec
  const receiptPath=path+'.xvsmdr.json'
  return {name:receiptName,path:receiptPath,blob:new Blob([JSON.stringify(receipt,null,2)+'\n'],{type:'application/json'})}
 }
+
+
+/**
+ * Computes a local SHA-256 fingerprint for a Blob.
+ * Files above 128 MiB are skipped to avoid another large in-memory allocation.
+ * A null result means hashing was unavailable or intentionally skipped.
+ */
+export async function sha256Hex(blob:Blob):Promise<string|null>{
+ if(blob.size>128*1024*1024||!globalThis.crypto?.subtle)return null
+ try{
+  const digest=await globalThis.crypto.subtle.digest('SHA-256',await blob.arrayBuffer())
+  return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('')
+ }catch{return null}
+}
