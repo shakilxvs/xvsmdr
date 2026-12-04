@@ -4,6 +4,34 @@ import JSZip from 'jszip'
 import { categoryOf, extensionOf, type FileCategory } from './files'
 
 export type MetadataEntry = { key: string; value: string; group: string }
+
+export type MetadataSection = { title: string; description: string; entries: MetadataEntry[] }
+
+/**
+ * Groups parser-readable fields into practical review categories.
+ * These labels are heuristics for navigation, not a sensitivity verdict.
+ */
+export function groupMetadataEntries(entries: MetadataEntry[]): MetadataSection[] {
+  const sections: MetadataSection[] = [
+    { title: 'Location', description: 'Coordinates and place-related fields can reveal where a file was created.', entries: [] },
+    { title: 'Device & capture', description: 'Camera, device, software and capture-time details.', entries: [] },
+    { title: 'Author & identity', description: 'Creator, owner, author and organization fields.', entries: [] },
+    { title: 'Descriptions & tags', description: 'Titles, comments, keywords and notes may contain personal context.', entries: [] },
+    { title: 'Other details', description: 'Technical, structural and playback properties reported by the current parser.', entries: [] }
+  ]
+
+  for (const entry of entries) {
+    const field = entry.key.toLowerCase().replace(/[^a-z0-9]/g, '')
+    let sectionIndex = 4
+    if (/(gps|latitude|longitude|altitude|geotag|coordinates?|bearing|location)/.test(field)) sectionIndex = 0
+    else if (/(author|creator|artist|owner|copyright|byline|lastmodifiedby|company|manager|publisher|contact|username|account|organization|organisation)/.test(field)) sectionIndex = 2
+    else if (/(make|model|camera|lens|serial|firmware|software|datetime|timestamp|date|time|exposure|fnumber|aperture|shutter|iso|focal|flash|metering|whitebalance|orientation)/.test(field)) sectionIndex = 1
+    else if (/(title|subject|keyword|description|comment|caption|instructions|rating|category|contentstatus|album|genre|composer|track|lyrics)/.test(field)) sectionIndex = 3
+    sections[sectionIndex].entries.push(entry)
+  }
+
+  return sections.filter(section => section.entries.length > 0)
+}
 export type ProvenanceInspection = { status: 'detected'|'not-detected'|'not-checked'; info?: ContentCredentialsInfo; summary: string }
 export type Inspection = { category: FileCategory; entries: MetadataEntry[]; notices: string[]; provenance?: ProvenanceInspection }
 export type CleanResult = { blob: Blob; notices: string[] }
