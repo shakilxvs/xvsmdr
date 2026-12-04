@@ -57,7 +57,7 @@ function App(){
       setFiles(old=>old.map(f=>f.id===item.id?{...f,status:'reading'}:f))
       try{
         const inspection=await inspectFile(item.file)
-        setFiles(old=>old.map(f=>f.id===item.id?{...f,status:'done',inspection}:f))
+        setFiles(old=>old.map(f=>f.id===item.id?{...f,status:inspection.provenance?.status==='detected'?'protected':'done',inspection}:f))
       }catch{
         setFiles(old=>old.map(f=>f.id===item.id?{...f,status:'error',error:'Could not inspect this file.'}:f))
       }
