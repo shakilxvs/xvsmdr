@@ -34,9 +34,11 @@ describe('local file fingerprints',()=>{
   it('returns a lowercase SHA-256 hex digest using Web Crypto',async()=>{
     const digest=new Uint8Array([0xab,0xcd,0x01]).buffer
     const mockCrypto={subtle:{digest:vi.fn(async()=>digest)}}
+    const mockBlob={size:11,arrayBuffer:vi.fn(async()=>new ArrayBuffer(11))} as unknown as Blob
     vi.stubGlobal('crypto',mockCrypto)
-    await expect(sha256Hex(new Blob(['local bytes']))).resolves.toBe('abcd01')
-    expect(mockCrypto.subtle.digest).toHaveBeenCalledWith('SHA-256',expect.any(ArrayBuffer))
-    vi.unstubAllGlobals()
+    try{
+      await expect(sha256Hex(mockBlob)).resolves.toBe('abcd01')
+      expect(mockCrypto.subtle.digest).toHaveBeenCalledWith('SHA-256',expect.any(ArrayBuffer))
+    }finally{vi.unstubAllGlobals()}
   })
 })
