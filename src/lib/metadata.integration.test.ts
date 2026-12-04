@@ -6,6 +6,11 @@ import { cleanFile, inspectFile, containsContentCredentials, findContentCredenti
 
 const asFile=(bytes:Uint8Array[],name:string,type='application/octet-stream')=>{const data=Buffer.concat(bytes.map(part=>Buffer.from(part)));return {name,type,size:data.length,arrayBuffer:async()=>{const copy=new Uint8Array(data.length);copy.set(data);return copy.buffer}} as unknown as File}
 const blobBytes=(blob:Blob)=>new Promise<Uint8Array>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(new Uint8Array(reader.result as ArrayBuffer));reader.onerror=()=>reject(reader.error);reader.readAsArrayBuffer(blob)})
+const pngChunkForDiagnostic=(name:string,payload:Uint8Array)=>{
+  const out=new Uint8Array(12+payload.length)
+  new DataView(out.buffer).setUint32(0,payload.length,false)
+  out.set(new TextEncoder().encode(name),4);out.set(payload,8);return out
+}
 
 describe('provenance detection is container-aware',()=>{
   const tag=(value:string)=>new TextEncoder().encode(value)
@@ -69,6 +74,48 @@ describe('provenance detection is container-aware',()=>{
     bytes.set(head);new DataView(bytes.buffer).setUint32(4,bytes.length-8,true);bytes.set(kind,8);bytes.set(ordinary,12);bytes.set(c2pa,12+ordinary.length)
     expect(containsContentCredentials(bytes)).toBe(true)
     expect(containsContentCredentials(bytes.slice(0,12+ordinary.length))).toBe(false)
+  })
+})
+
+describe('provenance diagnostics',()=>{
+  const tag=(value:string)=>new TextEncoder().encode(value)
+  const riffChunk=(name:string,payload:Uint8Array)=>{
+    const out=new Uint8Array(8+payload.length+(payload.length&1))
+    out.set(tag(name));new DataView(out.buffer).setUint32(4,payload.length,true);out.set(payload,8);return out
+  }
+  it('reports detected PNG Content Credentials and protects the original record',async()=>{
+    const signature=new Uint8Array([137,80,78,71,13,10,26,10])
+    const credentials=pngChunkForDiagnostic('caBX',tag('manifest'))
+    const end=pngChunkForDiagnostic('IEND',new Uint8Array())
+    const bytes=new Uint8Array(signature.length+credentials.length+end.length)
+    bytes.set(signature);bytes.set(credentials,signature.length);bytes.set(end,signature.length+credentials.length)
+    const source=asFile([bytes],'protected.png','image/png')
+    const inspection=await inspectFile(source)
+    expect(inspection.provenance?.status).toBe('detected')
+    expect(inspection.provenance?.info).toEqual({format:'PNG',marker:'caBX chunk'})
+    await expect(cleanFile(source)).rejects.toThrow('Content Credentials detected in PNG (caBX chunk)')
+  })
+  it('reports when a supported PNG container has no recognized provenance marker',async()=>{
+    const signature=new Uint8Array([137,80,78,71,13,10,26,10])
+    const incidental=pngChunkForDiagnostic('IDAT',tag('ordinary pixels contain c2pa words'))
+    const end=pngChunkForDiagnostic('IEND',new Uint8Array())
+    const bytes=new Uint8Array(signature.length+incidental.length+end.length)
+    bytes.set(signature);bytes.set(incidental,signature.length);bytes.set(end,signature.length+incidental.length)
+    const inspection=await inspectFile(asFile([bytes],'ordinary.png','image/png'))
+    expect(inspection.provenance?.status).toBe('not-detected')
+    expect(inspection.provenance?.summary).toContain('does not prove')
+  })
+  it('reports unsupported provenance scope instead of a negative result',async()=>{
+    const inspection=await inspectFile(asFile([tag('plain text')],'notes.txt','text/plain'))
+    expect(inspection.provenance?.status).toBe('not-checked')
+  })
+  it('protects a RIFF audio file from cleaning when a C2PA chunk is present',async()=>{
+    const marker=riffChunk('C2PA',tag('manifest'))
+    const bytes=new Uint8Array(12+marker.length)
+    bytes.set(tag('RIFF'),0);new DataView(bytes.buffer).setUint32(4,bytes.length-8,true)
+    bytes.set(tag('WAVE'),8);bytes.set(marker,12)
+    const source=asFile([bytes],'protected.wav','audio/wav')
+    await expect(cleanFile(source)).rejects.toThrow('Content Credentials detected in RIFF (C2PA chunk)')
   })
 })
 
