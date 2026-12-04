@@ -25,5 +25,5 @@ export type CleanupReceipt = {
 export function makeReceiptExportItem(name:string,path:string,receipt:CleanupReceipt):ExportItem{
  const receiptName=name+'.xvsmdr.json'
  const receiptPath=path+'.xvsmdr.json'
- return {name:receiptName,path:receiptPath,blob:new Blob([JSON.stringify(receipt,null,2)+'\\n'],{type:'application/json'})}
+ return {name:receiptName,path:receiptPath,blob:new Blob([JSON.stringify(receipt,null,2)+'\n'],{type:'application/json'})}
 }
